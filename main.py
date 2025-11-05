@@ -29,14 +29,14 @@ flags.DEFINE_string('env_name', 'cube-double-play-singletask-v0', 'Environment (
 flags.DEFINE_string('save_dir', 'exp/', 'Save directory.')
 flags.DEFINE_string('restore_path', None, 'Restore path.')
 flags.DEFINE_integer('restore_epoch', None, 'Restore epoch.')
-flags.DEFINE_float('flip_prob', 0.1, 'Probability of flipping skill during online data collection.')
+flags.DEFINE_float('flip_prob', 1.0, 'Probability of flipping skill during online data collection.')
 
 flags.DEFINE_integer('offline_steps', 0, 'Number of offline steps.')
-flags.DEFINE_integer('online_steps', 1000000, 'Number of online steps.')
-flags.DEFINE_integer('buffer_size', 1000000, 'Replay buffer size.')
+flags.DEFINE_integer('online_steps', 100000, 'Number of online steps.')
+flags.DEFINE_integer('buffer_size', 10000, 'Replay buffer size.')
 flags.DEFINE_integer('log_interval', 5000, 'Logging interval.')
-flags.DEFINE_integer('eval_interval', 100000, 'Evaluation interval.')
-flags.DEFINE_integer('save_interval', 100000, 'Saving interval.')
+flags.DEFINE_integer('eval_interval', 10000, 'Evaluation interval.')
+flags.DEFINE_integer('save_interval', 10000, 'Saving interval.')
 
 flags.DEFINE_integer('eval_episodes', 50, 'Number of evaluation episodes.')
 flags.DEFINE_integer('video_episodes', 50, 'Number of video episodes for each task.')
@@ -44,15 +44,14 @@ flags.DEFINE_integer('video_frame_skip', 3, 'Frame skip for videos.')
 
 flags.DEFINE_float('p_aug', None, 'Probability of applying image augmentation.')
 flags.DEFINE_integer('frame_stack', None, 'Number of frames to stack.')
-flags.DEFINE_integer('balanced_sampling', 0, 'Whether to use balanced sampling for online fine-tuning.')
 flags.DEFINE_integer('skill_dim', 64, 'Skill dimension for online data collection (0 to disable).')
 
-config_flags.DEFINE_config_file('agent', 'agents/fql.py', lock_config=False)
+config_flags.DEFINE_config_file('agent', 'agents/potential_empowerment.py', lock_config=False)
 
 def main(_):
     # Set up logger.
     exp_name = get_exp_name(FLAGS.seed)
-    setup_wandb(project='fql', group=FLAGS.run_group, name=exp_name)
+    setup_wandb(project='potential-empowerment', group=FLAGS.run_group, name=exp_name)
 
     FLAGS.save_dir = os.path.join(FLAGS.save_dir, wandb.run.project, FLAGS.run_group, exp_name)
     os.makedirs(FLAGS.save_dir, exist_ok=True)
@@ -62,14 +61,12 @@ def main(_):
 
     # Make environment and datasets.
     config = FLAGS.agent
-    # update agent config with FLAGS.skill_dim
-    if FLAGS.skill_dim > 0:
-        config = dict(config)
-        config['skill_dim'] = FLAGS.skill_dim
-        config = ml_collections.FrozenConfigDict(config)
+    config['skill_dim'] = FLAGS.skill_dim
     env, eval_env, train_dataset, val_dataset = make_env_and_datasets(FLAGS.env_name, frame_stack=FLAGS.frame_stack, skill_dim=FLAGS.skill_dim)
+
     if FLAGS.video_episodes > 0:
-        assert 'singletask' in FLAGS.env_name, 'Rendering is currently only supported for OGBench environments.'
+        # TODO: check on the rendering? are locomaze not counted as OGBench envs?
+        assert or any(x in FLAGS.env_name for x in ['antsoccer', 'locomaze', 'manipspace', 'powderworld']), 'Rendering is currently only supported for OGBench environments.'
     if FLAGS.online_steps > 0:
         assert 'visual' not in FLAGS.env_name, 'Online fine-tuning is currently not supported for visual environments.'
 
@@ -78,23 +75,22 @@ def main(_):
     np.random.seed(FLAGS.seed)
 
     # Set up datasets.
+    extra_skill_keys = ['skills', 'next_skills']
+    
+    # add empty skill arrays if online skill collection is enabled but offline dataset doesn't have skills
+    if FLAGS.skill_dim > 0:
+        for key in extra_skill_keys:
+            if key not in train_dataset:
+                train_dataset[key] = np.zeros((train_dataset.size, FLAGS.skill_dim), dtype=np.float32)
     train_dataset = Dataset.create(**train_dataset)
-    if FLAGS.balanced_sampling:
-        # Create a separate replay buffer so that we can sample from both the training dataset and the replay buffer.
-        example_transition = {k: v[0] for k, v in train_dataset.items()}
-        # Add skills to example transition if online skill collection is enabled but offline dataset doesn't have skills
-        if FLAGS.skill_dim > 0 and 'skills' not in example_transition:
-            example_transition['skills'] = np.zeros(FLAGS.skill_dim, dtype=np.float32)
-        replay_buffer = ReplayBuffer.create(example_transition, size=FLAGS.buffer_size)
-    else:
-        # Use the training dataset as the replay buffer.
-        dataset_dict = dict(train_dataset)
-        if FLAGS.skill_dim > 0 and 'skills' not in dataset_dict:
-            dataset_dict['skills'] = np.zeros((train_dataset.size, FLAGS.skill_dim), dtype=np.float32)
-        train_dataset = ReplayBuffer.create_from_initial_dataset(
-            dataset_dict, size=max(FLAGS.buffer_size, train_dataset.size + 1)
-        )
-        replay_buffer = train_dataset
+    example_batch = train_dataset.sample(1)
+
+    # Initialize replay buffer w/ example batch
+    train_dataset = ReplayBuffer.create_from_initial_dataset(
+        example_batch, size=FLAGS.buffer_size
+    )
+    replay_buffer = train_dataset
+
     # Set p_aug and frame_stack.
     for dataset in [train_dataset, val_dataset, replay_buffer]:
         if dataset is not None:
@@ -104,8 +100,6 @@ def main(_):
                 dataset.return_next_actions = True
 
     # Create agent.
-    example_batch = train_dataset.sample(1)
-
     agent_class = agents[config['agent_name']]
     agent = agent_class.create(
         FLAGS.seed,
@@ -162,19 +156,12 @@ def main(_):
             # NOTE: with current impl, next skill = current skill if coupon_collected = True
             next_skill, coupon_collected = sample_skill_for_episode(current_skill, FLAGS.skill_dim, coupon_collected, flip_prob=FLAGS.flip_prob if 'flip_prob' in config else 0.1)
 
-            if 'antmaze' in FLAGS.env_name and (
-                'diverse' in FLAGS.env_name or 'play' in FLAGS.env_name or 'umaze' in FLAGS.env_name
-            ):
-                # Adjust reward for D4RL antmaze.
-                reward = reward - 1.0
-
             # build transition dict
             transition = dict(
                 observations=ob,
                 actions=action,
                 rewards=reward,
                 terminals=float(done),
-                masks=1.0 - terminated,
                 next_observations=next_ob,
                 skills=current_skill,
                 next_skills=next_skill,
@@ -190,13 +177,7 @@ def main(_):
             step += 1
 
             # Update agent.
-            if FLAGS.balanced_sampling:
-                # Half-and-half sampling from the training dataset and the replay buffer.
-                dataset_batch = train_dataset.sample(config['batch_size'] // 2)
-                replay_batch = replay_buffer.sample(config['batch_size'] // 2)
-                batch = {k: np.concatenate([dataset_batch[k], replay_batch[k]], axis=0) for k in dataset_batch}
-            else:
-                batch = replay_buffer.sample(config['batch_size'])
+            batch = replay_buffer.sample(config['batch_size'])
 
             if config['agent_name'] == 'rebrac':
                 agent, update_info = agent.update(batch, full_update=(i % config['actor_freq'] == 0))
