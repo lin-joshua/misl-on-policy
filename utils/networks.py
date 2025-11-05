@@ -11,7 +11,6 @@ def default_init(scale=1.0):
 
 
 def ensemblize(cls, num_qs, in_axes=None, out_axes=0, **kwargs):
-    """Ensemblize a module."""
     return nn.vmap(
         cls,
         variable_axes={'params': 0, 'intermediates': 0},

@@ -6,6 +6,7 @@ import random
 import time
 
 import jax
+import ml_collections
 import numpy as np
 import tqdm
 import wandb
@@ -18,6 +19,7 @@ from utils.datasets import Dataset, ReplayBuffer
 from utils.evaluation import evaluate, flatten
 from utils.flax_utils import restore_agent, save_agent
 from utils.log_utils import CsvLogger, get_exp_name, get_flag_dict, get_wandb_video, setup_wandb
+from utils.skill_utils import sample_skill_for_episode
 
 FLAGS = flags.FLAGS
 
@@ -27,24 +29,25 @@ flags.DEFINE_string('env_name', 'cube-double-play-singletask-v0', 'Environment (
 flags.DEFINE_string('save_dir', 'exp/', 'Save directory.')
 flags.DEFINE_string('restore_path', None, 'Restore path.')
 flags.DEFINE_integer('restore_epoch', None, 'Restore epoch.')
+flags.DEFINE_float('flip_prob', 0.1, 'Probability of flipping skill during online data collection.')
 
-flags.DEFINE_integer('offline_steps', 1000000, 'Number of offline steps.')
-flags.DEFINE_integer('online_steps', 0, 'Number of online steps.')
-flags.DEFINE_integer('buffer_size', 2000000, 'Replay buffer size.')
+flags.DEFINE_integer('offline_steps', 0, 'Number of offline steps.')
+flags.DEFINE_integer('online_steps', 1000000, 'Number of online steps.')
+flags.DEFINE_integer('buffer_size', 1000000, 'Replay buffer size.')
 flags.DEFINE_integer('log_interval', 5000, 'Logging interval.')
 flags.DEFINE_integer('eval_interval', 100000, 'Evaluation interval.')
-flags.DEFINE_integer('save_interval', 1000000, 'Saving interval.')
+flags.DEFINE_integer('save_interval', 100000, 'Saving interval.')
 
 flags.DEFINE_integer('eval_episodes', 50, 'Number of evaluation episodes.')
-flags.DEFINE_integer('video_episodes', 0, 'Number of video episodes for each task.')
+flags.DEFINE_integer('video_episodes', 50, 'Number of video episodes for each task.')
 flags.DEFINE_integer('video_frame_skip', 3, 'Frame skip for videos.')
 
 flags.DEFINE_float('p_aug', None, 'Probability of applying image augmentation.')
 flags.DEFINE_integer('frame_stack', None, 'Number of frames to stack.')
 flags.DEFINE_integer('balanced_sampling', 0, 'Whether to use balanced sampling for online fine-tuning.')
+flags.DEFINE_integer('skill_dim', 64, 'Skill dimension for online data collection (0 to disable).')
 
 config_flags.DEFINE_config_file('agent', 'agents/fql.py', lock_config=False)
-
 
 def main(_):
     # Set up logger.
@@ -59,7 +62,12 @@ def main(_):
 
     # Make environment and datasets.
     config = FLAGS.agent
-    env, eval_env, train_dataset, val_dataset = make_env_and_datasets(FLAGS.env_name, frame_stack=FLAGS.frame_stack)
+    # update agent config with FLAGS.skill_dim
+    if FLAGS.skill_dim > 0:
+        config = dict(config)
+        config['skill_dim'] = FLAGS.skill_dim
+        config = ml_collections.FrozenConfigDict(config)
+    env, eval_env, train_dataset, val_dataset = make_env_and_datasets(FLAGS.env_name, frame_stack=FLAGS.frame_stack, skill_dim=FLAGS.skill_dim)
     if FLAGS.video_episodes > 0:
         assert 'singletask' in FLAGS.env_name, 'Rendering is currently only supported for OGBench environments.'
     if FLAGS.online_steps > 0:
@@ -74,11 +82,17 @@ def main(_):
     if FLAGS.balanced_sampling:
         # Create a separate replay buffer so that we can sample from both the training dataset and the replay buffer.
         example_transition = {k: v[0] for k, v in train_dataset.items()}
+        # Add skills to example transition if online skill collection is enabled but offline dataset doesn't have skills
+        if FLAGS.skill_dim > 0 and 'skills' not in example_transition:
+            example_transition['skills'] = np.zeros(FLAGS.skill_dim, dtype=np.float32)
         replay_buffer = ReplayBuffer.create(example_transition, size=FLAGS.buffer_size)
     else:
         # Use the training dataset as the replay buffer.
+        dataset_dict = dict(train_dataset)
+        if FLAGS.skill_dim > 0 and 'skills' not in dataset_dict:
+            dataset_dict['skills'] = np.zeros((train_dataset.size, FLAGS.skill_dim), dtype=np.float32)
         train_dataset = ReplayBuffer.create_from_initial_dataset(
-            dict(train_dataset), size=max(FLAGS.buffer_size, train_dataset.size + 1)
+            dataset_dict, size=max(FLAGS.buffer_size, train_dataset.size + 1)
         )
         replay_buffer = train_dataset
     # Set p_aug and frame_stack.
@@ -112,11 +126,14 @@ def main(_):
 
     step = 0
     done = True
+    coupon_collected = False
+    current_skill = np.zeros(FLAGS.skill_dim, dtype=np.float32)  # Skill for current episode (online data collection)
     expl_metrics = dict()
     online_rng = jax.random.PRNGKey(FLAGS.seed)
     for i in tqdm.tqdm(range(1, FLAGS.offline_steps + FLAGS.online_steps + 1), smoothing=0.1, dynamic_ncols=True):
         if i <= FLAGS.offline_steps:
-            # Offline RL.
+            # Offline RL
+            # skills should be directly added into the offline dataset collection process if desired. 
             batch = train_dataset.sample(config['batch_size'])
 
             if config['agent_name'] == 'rebrac':
@@ -130,12 +147,20 @@ def main(_):
             if done:
                 step = 0
                 ob, _ = env.reset()
+                coupon_collected = False
+                # sample initial skill for new episode
+                current_skill, coupon_collected = sample_skill_for_episode(current_skill, FLAGS.skill_dim, coupon_collected, flip_prob=FLAGS.flip_prob if 'flip_prob' in config else 0.1)
 
-            action = agent.sample_actions(observations=ob, temperature=1, seed=key)
+            # sample action using current skill
+            action = agent.sample_actions(observations=ob, skills=current_skill, temperature=1, seed=key)
             action = np.array(action)
 
             next_ob, reward, terminated, truncated, info = env.step(action.copy())
             done = terminated or truncated
+
+            # sample next skill after taking action
+            # NOTE: with current impl, next skill = current skill if coupon_collected = True
+            next_skill, coupon_collected = sample_skill_for_episode(current_skill, FLAGS.skill_dim, coupon_collected, flip_prob=FLAGS.flip_prob if 'flip_prob' in config else 0.1)
 
             if 'antmaze' in FLAGS.env_name and (
                 'diverse' in FLAGS.env_name or 'play' in FLAGS.env_name or 'umaze' in FLAGS.env_name
@@ -143,17 +168,21 @@ def main(_):
                 # Adjust reward for D4RL antmaze.
                 reward = reward - 1.0
 
-            replay_buffer.add_transition(
-                dict(
-                    observations=ob,
-                    actions=action,
-                    rewards=reward,
-                    terminals=float(done),
-                    masks=1.0 - terminated,
-                    next_observations=next_ob,
-                )
+            # build transition dict
+            transition = dict(
+                observations=ob,
+                actions=action,
+                rewards=reward,
+                terminals=float(done),
+                masks=1.0 - terminated,
+                next_observations=next_ob,
+                skills=current_skill,
+                next_skills=next_skill,
             )
+
+            replay_buffer.add_transition(transition)
             ob = next_ob
+            current_skill = next_skill
 
             if done:
                 expl_metrics = {f'exploration/{k}': np.mean(v) for k, v in flatten(info).items()}
