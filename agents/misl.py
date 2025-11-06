@@ -148,6 +148,7 @@ class MISLAgent(flax.struct.PyTreeNode):
             'encoder_loss': encoder_loss,
             'log_sum_exp': log_sum_exp.mean(),
         }
+
     
     @jax.jit
     def total_loss(self, batch, grad_params, rng=None):
