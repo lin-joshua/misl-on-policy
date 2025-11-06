@@ -162,6 +162,7 @@ def main(_):
                 actions=action,
                 rewards=reward,
                 terminals=float(done),
+                masks=1.0 - terminated,
                 next_observations=next_ob,
                 skills=current_skill,
                 next_skills=next_skill,
