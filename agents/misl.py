@@ -136,16 +136,18 @@ class MISLAgent(flax.struct.PyTreeNode):
         phi = self.network.select('traj_encoder')(obs, params=grad_params)
         next_phi = self.network.select('traj_encoder')(next_obs, params=grad_params)
         inner_prod_arg = next_phi - phi  # (B, d)
-        log_sum_exp = jax.nn.logsumexp(inner_prod_arg * skills, axis=-1)
 
-        one_step = jnp.sum(inner_prod_arg * skills, axis=-1)
-        encoder_loss = -(one_step - self.config['infonce_lam'] * log_sum_exp).mean()
+        # TODO: add temp parameter
+        logits = inner_prod_arg @ skills.T               # (B,B)
+        pos    = jnp.diag(logits)                 # (B,)
+        log_sum_exp  = jax.nn.logsumexp(logits, axis=-1) # (B,)
+
+        encoder_loss = -(pos - self.config['infonce_lam'] * log_sum_exp).mean()
 
         return encoder_loss, {
             'encoder_loss': encoder_loss,
             'log_sum_exp': log_sum_exp.mean(),
         }
-
     
     @jax.jit
     def total_loss(self, batch, grad_params, rng=None):
