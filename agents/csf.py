@@ -206,7 +206,7 @@ class CSFAgent(flax.struct.PyTreeNode):
     ):
         """Sample actions from the actor."""
         dist = self.network.select('actor')(
-            observations, skills,
+            observations, jnp.squeeze(skills),
             goal_encoded=True,
             temperature=temperature,
         )
