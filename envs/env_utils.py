@@ -88,14 +88,13 @@ class FrameStackWrapper(gymnasium.Wrapper):
         return self.get_observation(), reward, terminated, truncated, info
 
 
-def make_env_and_datasets(env_name, frame_stack=None, action_clip_eps=1e-5, skill_dim=0):
+def make_env_and_datasets(env_name, frame_stack=None, action_clip_eps=1e-5):
     """Make offline RL environment and datasets.
 
     Args:
         env_name: Name of the environment or dataset.
         frame_stack: Number of frames to stack.
         action_clip_eps: Epsilon for action clipping.
-        skill_dim: Dimension of skill vectors.
 
     Returns:
         A tuple of the environment, evaluation environment, training dataset, and validation dataset.
@@ -103,7 +102,7 @@ def make_env_and_datasets(env_name, frame_stack=None, action_clip_eps=1e-5, skil
 
     if 'singletask' in env_name:
         # OGBench.
-        env, train_dataset, val_dataset = ogbench.make_env_and_datasets(env_name, skill_dim=skill_dim) # add in skill dimension for data collection
+        env, train_dataset, val_dataset = ogbench.make_env_and_datasets(env_name)
         eval_env = ogbench.make_env_and_datasets(env_name, env_only=True)
         env = EpisodeMonitor(env, filter_regexes=['.*privileged.*', '.*proprio.*'])
         eval_env = EpisodeMonitor(eval_env, filter_regexes=['.*privileged.*', '.*proprio.*'])

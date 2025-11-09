@@ -58,6 +58,10 @@ def evaluate(
         A tuple containing the statistics, trajectories, and rendered videos.
     """
     actor_fn = supply_rng(agent.sample_actions, rng=jax.random.PRNGKey(np.random.randint(0, 2**32)))
+    if config['agent_name'] in ['csf']:
+        sample_skill_fn = supply_rng(agent.sample_skills, rng=jax.random.PRNGKey(np.random.randint(0, 2**32)))
+    else:
+        sample_skill_fn = None
     trajs = []
     stats = defaultdict(list)
 
@@ -69,9 +73,17 @@ def evaluate(
         observation, info = env.reset()
         done = False
         step = 0
+        if config['agent_name'] in ['csf']:
+            skill = sample_skill_fn(1).squeeze(0)
+            skill = np.array(skill)
+        else:
+            skill = None
         render = []
         while not done:
-            action = actor_fn(observations=observation, temperature=eval_temperature)
+            if config['agent_name'] in ['csf']:
+                action = actor_fn(observations=observation, skills=skill, temperature=eval_temperature)
+            else:
+                action = actor_fn(observations=observation, temperature=eval_temperature)
             action = np.array(action)
             action = np.clip(action, -1, 1)
 
