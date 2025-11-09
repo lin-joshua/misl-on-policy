@@ -155,12 +155,14 @@ class Value(nn.Module):
 
     Attributes:
         hidden_dims: Hidden layer dimensions.
+        value_dim: Value dimension.
         layer_norm: Whether to apply layer normalization.
         num_ensembles: Number of ensemble components.
         encoder: Optional encoder module to encode the inputs.
     """
 
     hidden_dims: Sequence[int]
+    value_dim: int = 1
     layer_norm: bool = True
     num_ensembles: int = 2
     encoder: nn.Module = None
@@ -169,7 +171,11 @@ class Value(nn.Module):
         mlp_class = MLP
         if self.num_ensembles > 1:
             mlp_class = ensemblize(mlp_class, self.num_ensembles)
-        value_net = mlp_class((*self.hidden_dims, 1), activate_final=False, layer_norm=self.layer_norm)
+        value_net = mlp_class(
+            (*self.hidden_dims, self.value_dim),
+            activate_final=False,
+            layer_norm=self.layer_norm
+        )
 
         self.value_net = value_net
 
@@ -188,9 +194,152 @@ class Value(nn.Module):
             inputs.append(actions)
         inputs = jnp.concatenate(inputs, axis=-1)
 
-        v = self.value_net(inputs).squeeze(-1)
+        if self.value_dim == 1:
+            v = self.value_net(inputs).squeeze(-1)
+        else:
+            v = self.value_net(inputs)
 
         return v
+
+class GCValue(nn.Module):
+    """Goal-conditioned value/critic function.
+
+    This module can be used for both value V(s, g) and critic Q(s, a, g) functions.
+
+    Attributes:
+        hidden_dims: Hidden layer dimensions.
+        value_dim: Value dimension.
+        layer_norm: Whether to apply layer normalization.
+        num_ensembles: Number of ensemble components.
+        gc_encoder: Optional GCEncoder module to encode the inputs.
+    """
+
+    hidden_dims: Sequence[int]
+    value_dim: int = 1
+    num_residual_blocks: int = 1
+    layer_norm: bool = True
+    num_ensembles: int = 1
+    gc_encoder: nn.Module = None
+
+    def setup(self):
+        mlp_class = MLP
+
+        if self.num_ensembles > 1:
+            mlp_class = ensemblize(mlp_class,  self.num_ensembles)
+
+        self.value_net = mlp_class(
+            (*self.hidden_dims, self.value_dim),
+            activate_final=False,
+            layer_norm=self.layer_norm
+        )
+
+    def __call__(self, observations, goals=None, actions=None, goal_encoded=False):
+        """Return the value/critic function.
+
+        Args:
+            observations: Observations.
+            goals: Goals (optional).
+            actions: Actions (optional).
+            goal_encoded: Whether the goals are already encoded (optional).
+        """
+        if self.gc_encoder is not None:
+            inputs = [self.gc_encoder(observations, goals, goal_encoded=goal_encoded)]
+        else:
+            inputs = [observations]
+            if goals is not None:
+                inputs.append(goals)
+        if actions is not None:
+            inputs.append(actions)
+        inputs = jnp.concatenate(inputs, axis=-1)
+
+        if self.value_dim == 1:
+            v = self.value_net(inputs).squeeze(-1)
+        else:
+            v = self.value_net(inputs)
+
+        return v
+
+
+class GCActor(nn.Module):
+    """Goal-conditioned actor.
+
+    Attributes:
+        hidden_dims: Hidden layer dimensions.
+        action_dim: Action dimension.
+        log_std_min: Minimum value of log standard deviation.
+        log_std_max: Maximum value of log standard deviation.
+        tanh_squash: Whether to squash the action with tanh.
+        state_dependent_std: Whether to use state-dependent standard deviation.
+        const_std: Whether to use constant standard deviation.
+        final_fc_init_scale: Initial scale of the final fully-connected layer.
+        gc_encoder: Optional GCEncoder module to encode the inputs.
+    """
+
+    hidden_dims: Sequence[int]
+    action_dim: int
+    layer_norm: bool = False
+    log_std_min: Optional[float] = -5
+    log_std_max: Optional[float] = 2
+    tanh_squash: bool = False
+    state_dependent_std: bool = False
+    const_std: bool = True
+    final_fc_init_scale: float = 1e-2
+    gc_encoder: nn.Module = None
+
+    def setup(self):
+        self.actor_net = MLP(
+            self.hidden_dims,
+            activate_final=True,
+            layer_norm=self.layer_norm
+        )
+
+        self.mean_net = nn.Dense(self.action_dim, kernel_init=default_init(self.final_fc_init_scale))
+        if self.state_dependent_std:
+            self.log_std_net = nn.Dense(self.action_dim, kernel_init=default_init(self.final_fc_init_scale))
+        else:
+            if not self.const_std:
+                self.log_stds = self.param('log_stds', nn.initializers.zeros, (self.action_dim,))
+
+    def __call__(
+        self,
+        observations,
+        goals=None,
+        goal_encoded=False,
+        temperature=1.0,
+    ):
+        """Return the action distribution.
+
+        Args:
+            observations: Observations.
+            goals: Goals (optional).
+            goal_encoded: Whether the goals are already encoded (optional).
+            temperature: Scaling factor for the standard deviation (optional).
+        """
+        if self.gc_encoder is not None:
+            inputs = self.gc_encoder(observations, goals, goal_encoded=goal_encoded)
+        else:
+            inputs = [observations]
+            if goals is not None:
+                inputs.append(goals)
+            inputs = jnp.concatenate(inputs, axis=-1)
+        outputs = self.actor_net(inputs)
+
+        means = self.mean_net(outputs)
+        if self.state_dependent_std:
+            log_stds = self.log_std_net(outputs)
+        else:
+            if self.const_std:
+                log_stds = jnp.zeros_like(means)
+            else:
+                log_stds = self.log_stds
+
+        log_stds = jnp.clip(log_stds, self.log_std_min, self.log_std_max)
+
+        distribution = distrax.MultivariateNormalDiag(loc=means, scale_diag=jnp.exp(log_stds) * temperature)
+        if self.tanh_squash:
+            distribution = TransformedWithMode(distribution, distrax.Block(distrax.Tanh(), ndims=1))
+
+        return distribution
 
 
 class ActorVectorField(nn.Module):
