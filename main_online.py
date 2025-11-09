@@ -153,7 +153,7 @@ def main(_):
             ob, _ = env.reset()
             if config['agent_name'] in ['csf']:
                 expl_rng, skill_rng = jax.random.split(expl_rng)
-                skill = agent.sample_skills(1, seed=skill_rng)
+                skill = agent.sample_skills(1, seed=skill_rng).squeeze(0)
                 skill = np.array(skill)
 
         if replay_buffer.size < FLAGS.seed_steps:
