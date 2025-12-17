@@ -7,25 +7,25 @@ import time
 
 import jax
 import numpy as np
-import ogbench
 import tqdm
 import wandb
 from absl import app, flags
 from ml_collections import config_flags
 
 from agents import agents
+from envs.online_env_utils import make_online_env
 from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten
 from utils.flax_utils import restore_agent, save_agent
-from utils.log_utils import CsvLogger, get_exp_name, get_flag_dict, setup_wandb
+from utils.log_utils import CsvLogger, get_exp_name, get_flag_dict, get_wandb_video, get_coverage_fig, setup_wandb
 
 FLAGS = flags.FLAGS
 
 flags.DEFINE_integer('enable_wandb', 1, 'Whether to use wandb.')
-flags.DEFINE_string('wandb_run_group', 'debug', 'Run group.')
+flags.DEFINE_string('wandb_run_group', 'MISL', 'Run group.')
 flags.DEFINE_string('wandb_mode', 'offline', 'Wandb mode.')
 flags.DEFINE_integer('seed', 0, 'Random seed.')
-flags.DEFINE_string('env_name', 'cube-double-play-singletask-v0', 'Environment (dataset) name.')
+flags.DEFINE_string('env_name', 'online-ant-xy-v0', 'Environment name.')
 flags.DEFINE_string('save_dir', 'exp/', 'Save directory.')
 flags.DEFINE_string('restore_path', None, 'Restore path.')
 flags.DEFINE_integer('restore_epoch', None, 'Restore epoch.')
@@ -35,14 +35,16 @@ flags.DEFINE_integer('train_steps', 1000000, 'Number of training steps.')
 flags.DEFINE_integer('train_interval', 1, 'Train interval.')
 flags.DEFINE_integer('num_epochs', 1, 'Number of updates per train interval.')
 flags.DEFINE_integer('buffer_size', 10000000, 'Replay buffer size.')
+flags.DEFINE_integer('coord_rounding_decimals', 0, 'Batch size.')
 flags.DEFINE_integer('log_interval', 10000, 'Logging interval.')
 flags.DEFINE_integer('eval_interval', 100000, 'Evaluation interval.')
 flags.DEFINE_integer('save_interval', 10000, 'Saving interval.')
 
 flags.DEFINE_integer('eval_episodes', 50, 'Number of episodes for each task.')
 flags.DEFINE_float('eval_temperature', 0, 'Actor temperature for evaluation.')
-flags.DEFINE_integer('video_episodes', 1, 'Number of video episodes for each task.')
+flags.DEFINE_integer('video_episodes', 3, 'Number of video episodes for each task.')
 flags.DEFINE_integer('video_frame_skip', 3, 'Frame skip for videos.')
+flags.DEFINE_integer('visualize_coverage', 1, 'Whether to visualize coverage (xy).')
 
 flags.DEFINE_float('p_aug', None, 'Probability of applying image augmentation.')
 flags.DEFINE_integer('frame_stack', None, 'Number of frames to stack.')
@@ -71,8 +73,14 @@ def main(_):
     config = FLAGS.agent
 
     # Set up environments and replay buffer.
-    env = ogbench.make_env_and_datasets(FLAGS.env_name, env_only=True)
-    eval_env = ogbench.make_env_and_datasets(FLAGS.env_name, env_only=True)
+    env = make_online_env(
+        FLAGS.env_name,
+        coord_rounding_decimals=FLAGS.coord_rounding_decimals
+    )
+    eval_env = make_online_env(
+        FLAGS.env_name,
+        coord_rounding_decimals=FLAGS.coord_rounding_decimals
+    )
 
     example_transition = dict(
         observations=env.observation_space.sample(),
@@ -189,6 +197,18 @@ def main(_):
                 eval_temperature=FLAGS.eval_temperature,
             )
             eval_metrics.update({f'evaluation/{k}': v for k, v in eval_info.items()})
+
+            if FLAGS.video_episodes > 0:
+                video = get_wandb_video(renders=renders)
+                eval_metrics['video'] = video
+
+            if FLAGS.visualize_coverage:
+                coverage_fig = get_coverage_fig(trajs)
+                eval_metrics['coverage'] = coverage_fig
+
+            if FLAGS.enable_wandb:
+                wandb.log(eval_metrics, step=i)
+            eval_logger.log(eval_metrics, step=i)
 
         # Save agent.
         if i % FLAGS.save_interval == 0:

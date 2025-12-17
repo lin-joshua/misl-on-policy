@@ -83,7 +83,7 @@ class CSFAgent(flax.struct.PyTreeNode):
             observations, skills, actions,
             goal_encoded=True, params=grad_params,
         )
-        sf_loss = jnp.square(sf - target_sf).mean()
+        sf_loss = jnp.square(sf - target_sf[None]).mean()
 
         # for logging
         q = jnp.einsum('ijk,jk->ij', sf, skills)
@@ -273,6 +273,7 @@ class CSFAgent(flax.struct.PyTreeNode):
             tanh_squash=config['tanh_squash'],
             state_dependent_std=config['state_dependent_std'],
             const_std=False,
+            final_fc_init_scale=config['actor_fc_scale'],
             gc_encoder=encoders.get('actor'),
         )
 
@@ -318,6 +319,7 @@ def get_config():
             tau=0.005,  # target network update rate
             tanh_squash=True,  # Whether to squash actions with tanh.
             state_dependent_std=True,  # Whether to use state-dependent standard deviations for actor.
+            actor_fc_scale=0.01,  # Final layer initialization scale for actor.
             skill_dim=2,  # skill dimension
             q_agg='mean',  # Aggregation function for the Q values.
             logsumexp_coef=1.0,  # coefficient for the logsumexp term.
