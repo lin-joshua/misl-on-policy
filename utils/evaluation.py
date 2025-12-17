@@ -98,8 +98,10 @@ def evaluate(
             transition = dict(
                 observation=observation,
                 next_observation=next_observation,
+                skill=skill,
                 action=action,
                 reward=reward,
+                coord=info.get('xy', np.zeros(2)),
                 done=done,
                 info=info,
             )

@@ -13,16 +13,19 @@ from utils.datasets import Dataset
 class EpisodeMonitor(gymnasium.Wrapper):
     """Environment wrapper to monitor episode statistics."""
 
-    def __init__(self, env, filter_regexes=None):
+    def __init__(self, env, filter_regexes=None, coord_rounding_decimals=None):
         super().__init__(env)
-        self._reset_stats()
+        self.coords = []
         self.total_timesteps = 0
+        self._reset_stats()
         self.filter_regexes = filter_regexes if filter_regexes is not None else []
+        self.coord_rounding_decimals = coord_rounding_decimals if coord_rounding_decimals is not None else 0
 
     def _reset_stats(self):
         self.reward_sum = 0.0
         self.episode_length = 0
         self.start_time = time.time()
+        self.coords.clear()
 
     def step(self, action):
         observation, reward, terminated, truncated, info = self.env.step(action)
@@ -36,14 +39,19 @@ class EpisodeMonitor(gymnasium.Wrapper):
         self.reward_sum += reward
         self.episode_length += 1
         self.total_timesteps += 1
+        self.coords.append(info.get('xy', np.zeros(2)))
         info['total'] = {'timesteps': self.total_timesteps}
 
         if terminated or truncated:
+            coords = np.stack(self.coords, axis=0)
+            unique_coords = np.unique(np.round(coords, decimals=self.coord_rounding_decimals), axis=0)
+
             info['episode'] = {}
             info['episode']['final_reward'] = reward
             info['episode']['return'] = self.reward_sum
             info['episode']['length'] = self.episode_length
             info['episode']['duration'] = time.time() - self.start_time
+            info['episode']['state_coverage'] = len(unique_coords)
 
             if hasattr(self.unwrapped, 'get_normalized_score'):
                 info['episode']['normalized_return'] = (

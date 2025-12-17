@@ -1,11 +1,13 @@
 import os
 import tempfile
 from datetime import datetime
+from collections import defaultdict
 
 import absl.flags as flags
 import ml_collections
 import numpy as np
 import wandb
+import matplotlib.pyplot as plt
 from PIL import Image, ImageEnhance
 
 
@@ -144,3 +146,83 @@ def get_wandb_video(renders=None, n_cols=None, fps=15):
     renders = reshape_video(renders, n_cols)  # (t, c, nr * h, nc * w)
 
     return wandb.Video(renders, fps=fps, format='mp4')
+
+
+def get_skill_colors(skills, color_range=4):
+    # normalize skills
+    skills = skills / np.linalg.norm(skills, axis=-1, keepdims=True) * color_range
+
+    num_skills, skill_dim = skills.shape[0], skills.shape[1]
+
+    if skill_dim <= 2:
+        # Use a predefined skill color scheme
+        if skill_dim == 1:
+            skills_2d = []
+            d = 2.
+            for i in range(len(skills)):
+                skill = skills[i][0]
+                if skill < 0:
+                    abs_value = -skill
+                    skills_2d.append((d - abs_value * d, d))
+                else:
+                    abs_value = skill
+                    skills_2d.append((d, d - abs_value * d))
+            skills = np.array(skills_2d)
+        skills = np.array(skills)
+
+        skill_colors = (skills - (-color_range)) / (color_range - (-color_range))
+        skill_colors = np.hstack((
+            skill_colors,
+            (2 - np.sum(skill_colors, axis=1, keepdims=True)) / 2,
+        ))
+        skill_colors = np.clip(skill_colors, 0, 1)
+        skill_colors = np.c_[skill_colors, np.full(len(skill_colors), 0.8)]
+    else:
+        if skill_dim > 3 and num_skills >= 3:
+            from sklearn.decomposition import PCA
+
+            pca = PCA(n_components=3)
+            # Add random noises to break symmetry.
+            pca_skills = np.vstack((skills, np.random.randn(skill_dim, skill_dim)))
+            pca.fit(pca_skills)
+            skill_colors = np.array(pca.transform(skills))
+        elif skill_dim > 3 and num_skills < 3:
+            skill_colors = skills[:, :3]
+        elif skill_dim == 3:
+            skill_colors = skills
+
+        max_colors = np.array([color_range] * 3)
+        min_colors = np.array([-color_range] * 3)
+        if all((max_colors - min_colors) > 0):
+            skill_colors = (skill_colors - min_colors) / (max_colors - min_colors)
+        skill_colors = np.clip(skill_colors, 0, 1)
+
+        skill_colors = np.c_[skill_colors, np.full(len(skill_colors), 0.8)]
+
+    return skill_colors
+
+def get_coverage_fig(trajs):
+    traj_infos = defaultdict(list)
+    for traj in trajs:
+        traj_infos['skills'].append(traj['skill'][0])
+        traj_infos['coords'].append(traj['coord'])
+
+    for k, v in traj_infos.items():
+        traj_infos[k] = np.asarray(v)
+
+    skill_colors = get_skill_colors(traj_infos['skills'])
+
+    fig, ax = plt.figure(dpi=300), plt.gca()
+    square_axis_limit = 0.0
+    for coords, color in zip(traj_infos['coords'], skill_colors):
+        coords = np.array(coords)
+        ax.plot(coords[:, 0], coords[:, 1], color=color, linewidth=0.7)
+
+        max_coord, min_coord = np.max(np.abs(coords[:, :2])), np.min(np.abs(coords[:, :2]))
+        square_axis_limit = max(square_axis_limit, max_coord + 0.1 * (max_coord - min_coord))
+    square_axis_limit = square_axis_limit * 1.2
+
+    ax.axis([-square_axis_limit, square_axis_limit, -square_axis_limit, square_axis_limit])
+    ax.set_aspect('equal')
+
+    return wandb.Image(fig, file_type='png')
