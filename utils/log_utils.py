@@ -207,9 +207,6 @@ def get_coverage_fig(trajs):
         traj_infos['skills'].append(traj['skill'][0])
         traj_infos['coords'].append(traj['coord'])
 
-    for k, v in traj_infos.items():
-        traj_infos[k] = np.asarray(v)
-
     skill_colors = get_skill_colors(traj_infos['skills'])
 
     fig, ax = plt.figure(dpi=300), plt.gca()
