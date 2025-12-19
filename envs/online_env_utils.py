@@ -2,6 +2,27 @@ import gymnasium
 from envs.env_utils import EpisodeMonitor
 
 
+class XYWrapper(gymnasium.Wrapper):
+    """Wrapper for directional locomotion tasks."""
+
+    def __init__(self, env):
+        """Initialize the wrapper.
+
+        Args:
+            env: Environment.
+        """
+        super().__init__(env)
+
+    def step(self, action):
+        ob, reward, terminated, truncated, info = self.env.step(action)
+        next_xy = self.unwrapped.data.qpos[:2].copy()
+
+        # record the xy position
+        info['xy'] = next_xy
+
+        return ob, reward, terminated, truncated, info
+
+
 def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
     """Make online environment.
 
@@ -26,7 +47,7 @@ def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
     if 'humanoid' in env_name:
         extra_kwargs = dict(camera_id=0)
     elif 'ant' in env_name:
-        extra_kwargs = dict(camera_id=-1)
+        extra_kwargs = dict(camera_id=0)
     else:
         extra_kwargs = dict()
 
@@ -34,13 +55,7 @@ def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
     env = gymnasium.make(env_name, render_mode='rgb_array', height=height, width=width, **extra_kwargs)
 
     if apply_xy_wrapper:
-        # Apply the directional locomotion wrapper.
-        from ogbench.online_locomotion.wrappers import DMCHumanoidXYWrapper, GymXYWrapper
-
-        if 'humanoid' in env_name:
-            env = DMCHumanoidXYWrapper(env, resample_interval=200)
-        else:
-            env = GymXYWrapper(env, resample_interval=100)
+        env = XYWrapper(env)
 
     env = EpisodeMonitor(env, coord_rounding_decimals=coord_rounding_decimals)
 
