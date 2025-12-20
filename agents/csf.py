@@ -9,7 +9,7 @@ import ml_collections
 import optax
 from utils.encoders import GCEncoder, encoder_modules
 from utils.flax_utils import ModuleDict, TrainState, nonpytree_field
-from utils.networks import GCActor, GCValue, LogParam
+from utils.networks import GCActor, GCValue, Value, LogParam
 
 
 class CSFAgent(flax.struct.PyTreeNode):
@@ -61,7 +61,7 @@ class CSFAgent(flax.struct.PyTreeNode):
         next_state_repr = self.network.select('repr')(next_observations)
 
         next_sf = self.network.select('target_sf')(
-            next_observations, skills, next_actions)
+            next_observations, skills, next_actions, goal_encoded=True)
 
         next_qs = jnp.einsum('ijk,jk->ij', next_sf, skills)
         if self.config['q_agg'] == 'min':
@@ -256,12 +256,12 @@ class CSFAgent(flax.struct.PyTreeNode):
             encoders['actor'] = GCEncoder(state_encoder=encoder_module())
 
         # state representation
-        repr_def = GCValue(
+        repr_def = Value(
             value_dim=config['skill_dim'],
             hidden_dims=config['repr_hidden_dims'],
             layer_norm=config['repr_layer_norm'],
             num_ensembles=1,
-            gc_encoder=encoders.get('repr'),
+            encoder=encoders.get('repr'),
         )
 
         # successor features
