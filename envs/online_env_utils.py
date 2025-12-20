@@ -59,7 +59,12 @@ def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
             extra_kwargs.update(
                 terminate_when_unhealthy=False,
             )
-    elif 'cube' in env_name:
+    elif 'cube' in env_name or 'scene' in env_name:
+        if 'visual' in env_name:
+            extra_kwargs.update(
+                height=64,
+                width=64,
+            )
         extra_kwargs.update(
             visualize_info=False
         )

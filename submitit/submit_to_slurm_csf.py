@@ -44,16 +44,16 @@ def main():
     )
 
     with executor.batch():  # job array
-        for env_name in ["online-ant-v0", "cube-double-v0", "cube-double-v0"]:
+        for env_name in ["visual-cube-single-v0"]:
             for train_steps in [1_000_000]:
-                for coord_rounding_decimals in [1, 2]:
+                for coord_rounding_decimals in [2]:
                     for discount in [0.99]:
                         for repr_layer_norm in [True]:
                             for sf_layer_norm in [True]:
                                 for actor_layer_norm in [True]:
                                     for logsumexp_coef in [0.03, 0.3, 3.0, 30.0]:
                                         for backup_entropy in [True]:
-                                            for normalize_q_loss in [True, False]:
+                                            for normalize_q_loss in [False]:
                                                 for seed in [10, 20]:
                                                     exp_name = f"{datetime.today().strftime('%Y%m%d')}_csf_{env_name}_train_steps={train_steps}_coord_dec={coord_rounding_decimals}_discount={discount}_repr_ln={repr_layer_norm}_sf_ln={sf_layer_norm}_actor_ln={actor_layer_norm}_logsumexp_coef={logsumexp_coef}_backup_entropy={backup_entropy}_norm_q={normalize_q_loss}"
                                                     log_dir = os.path.expanduser(

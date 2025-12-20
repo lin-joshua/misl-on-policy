@@ -164,7 +164,7 @@ class Value(nn.Module):
     hidden_dims: Sequence[int]
     value_dim: int = 1
     layer_norm: bool = True
-    num_ensembles: int = 2
+    num_ensembles: int = 1
     encoder: nn.Module = None
 
     def setup(self):
@@ -216,7 +216,6 @@ class GCValue(nn.Module):
 
     hidden_dims: Sequence[int]
     value_dim: int = 1
-    num_residual_blocks: int = 1
     layer_norm: bool = True
     num_ensembles: int = 1
     gc_encoder: nn.Module = None
