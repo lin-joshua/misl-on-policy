@@ -44,7 +44,7 @@ def main():
     )
 
     with executor.batch():  # job array
-        for env_name in ["visual-cube-single-v0"]:
+        for env_name in ["cube-single-v0"]:
             for train_steps in [1_000_000]:
                 for coord_rounding_decimals in [2]:
                     for discount in [0.99]:
