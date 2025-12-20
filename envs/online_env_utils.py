@@ -1,33 +1,42 @@
+import re
+import numpy as np
 import gymnasium
+
 from envs.env_utils import EpisodeMonitor
 
 
-class XYWrapper(gymnasium.Wrapper):
-    """Wrapper for directional locomotion tasks."""
+class CoverageWrapper(gymnasium.Wrapper):
+    """Coverage wrapper for locomotion tasks."""
 
-    def __init__(self, env):
+    def __init__(self, env, coverage_regexes):
         """Initialize the wrapper.
 
         Args:
             env: Environment.
+            coverage_regexes: Regular expressions for fetching the coverage attributes.
         """
+        self.coverage_regexes = coverage_regexes
+
         super().__init__(env)
 
     def step(self, action):
         ob, reward, terminated, truncated, info = self.env.step(action)
-        next_xy = self.unwrapped.data.qpos[:2].copy()
 
-        # record the xy position
-        info['xy'] = next_xy
+        # record the coverage
+        coverage_coords = []
+        for coverage_regex in self.coverage_regexes:
+            for key in list(info.keys()):
+                if re.match(coverage_regex, key) is not None:
+                    coverage_coords.append(info[key])
+        assert len(coverage_coords) > 0, "Error in the coverage regular expressions."
+
+        info['coverage_coords'] = np.array(coverage_coords).reshape(-1)
 
         return ob, reward, terminated, truncated, info
 
 
 def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
     """Make online environment.
-
-    If the environment name contains the '-xy' suffix, the environment will be wrapped with a directional locomotion
-    wrapper. For example, 'online-ant-xy-v0' will return an 'online-ant-v0' environment wrapped with GymXYWrapper.
 
     Args:
         env_name: Name of the environment.
@@ -36,17 +45,11 @@ def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
         coord_rounding_decimals: Rounding decimals used to compute the state coverage.
     """
     import ogbench.online_locomotion  # noqa
-
-    # We must use the '-xy' suffix, which indicates that the environment should be wrapped with a directional
-    # locomotion wrapper. This will be used to compute state coverage.
-    assert '-xy' in env_name
-    env_name = env_name.replace('-xy', '')
-    apply_xy_wrapper = True
+    import ogbench.locomaze  # noqa
+    import ogbench.manipspace  # noqa
 
     # Set camera.
-    if 'humanoid' in env_name:
-        extra_kwargs = dict(camera_id=0)
-    elif 'ant' in env_name:
+    if 'humanoid' in env_name or 'ant' in env_name:
         extra_kwargs = dict(camera_id=0)
     else:
         extra_kwargs = dict()
@@ -54,8 +57,12 @@ def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
     # Make environment.
     env = gymnasium.make(env_name, render_mode='rgb_array', height=height, width=width, **extra_kwargs)
 
-    if apply_xy_wrapper:
-        env = XYWrapper(env)
+    if 'humanoid' in env_name or 'ant' in env_name:
+        env = CoverageWrapper(env, ['.*position'])
+    elif 'cube' in env_name:
+        env = CoverageWrapper(env, ['.*privileged/block_\d+_pos.*'])
+    else:
+        raise NotImplementedError
 
     env = EpisodeMonitor(env, coord_rounding_decimals=coord_rounding_decimals)
 
