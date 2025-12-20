@@ -39,7 +39,7 @@ class EpisodeMonitor(gymnasium.Wrapper):
         self.reward_sum += reward
         self.episode_length += 1
         self.total_timesteps += 1
-        self.coords.append(info.get('xy', np.zeros(2)))
+        self.coords.append(info.get('coverage_coords', np.zeros(1)))
         info['total'] = {'timesteps': self.total_timesteps}
 
         if terminated or truncated:

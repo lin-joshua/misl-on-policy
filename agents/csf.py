@@ -117,7 +117,13 @@ class CSFAgent(flax.struct.PyTreeNode):
         else:
             raise NotImplementedError
 
-        actor_loss = (log_probs * self.network.select('alpha')() - q).mean()
+        q_loss = -q.mean()
+        if self.config['normalize_q_loss']:
+            lam = jax.lax.stop_gradient(1 / jnp.abs(q).mean())
+            q_loss = lam * q_loss
+
+        entropy_loss = (log_probs * self.network.select('alpha')()).mean()
+        actor_loss = entropy_loss + q_loss
 
         # Entropy loss.
         alpha = self.network.select('alpha')(params=grad_params)
@@ -133,6 +139,8 @@ class CSFAgent(flax.struct.PyTreeNode):
 
         return total_loss, {
             'total_loss': total_loss,
+            'q_loss': q_loss,
+            'entropy_loss': entropy_loss,
             'actor_loss': actor_loss,
             'alpha_loss': alpha_loss,
             'alpha': alpha,
@@ -326,6 +334,7 @@ def get_config():
             target_entropy=ml_collections.config_dict.placeholder(float),  # Target entropy (None for automatic tuning).
             target_entropy_multiplier=0.5,  # Multiplier to dim(A) for target entropy.
             backup_entropy=False,  # Whether to back up entropy in the critic loss.
+            normalize_q_loss=False,  # Whether to normalize the Q loss.
             encoder=ml_collections.config_dict.placeholder(str),  # visual encoder name (None, 'impala_small', etc.)
         )
     )
