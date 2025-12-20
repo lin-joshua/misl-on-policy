@@ -42,7 +42,7 @@ flags.DEFINE_integer('save_interval', 10000, 'Saving interval.')
 
 flags.DEFINE_integer('eval_episodes', 50, 'Number of episodes for each task.')
 flags.DEFINE_float('eval_temperature', 0, 'Actor temperature for evaluation.')
-flags.DEFINE_integer('video_episodes', 3, 'Number of video episodes for each task.')
+flags.DEFINE_integer('video_episodes', 6, 'Number of video episodes for each task.')
 flags.DEFINE_integer('video_frame_skip', 3, 'Frame skip for videos.')
 flags.DEFINE_integer('visualize_coverage', 1, 'Whether to visualize coverage (xy).')
 

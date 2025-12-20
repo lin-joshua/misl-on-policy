@@ -101,7 +101,7 @@ def evaluate(
                 skill=skill,
                 action=action,
                 reward=reward,
-                coord=info.get('xy', np.zeros(2)),
+                coord=info.get('coverage_coords', np.zeros(2)),
                 done=done,
                 info=info,
             )

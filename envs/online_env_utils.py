@@ -49,13 +49,25 @@ def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
     import ogbench.manipspace  # noqa
 
     # Set camera.
+    extra_kwargs = dict(height=height, width=width)
     if 'humanoid' in env_name or 'ant' in env_name:
-        extra_kwargs = dict(camera_id=0)
+        extra_kwargs.update(
+            render_mode='rgb_array',
+            camera_name='back'
+        )
+        if 'ant' in env_name:
+            extra_kwargs.update(
+                terminate_when_unhealthy=False,
+            )
+    elif 'cube' in env_name:
+        extra_kwargs.update(
+            visualize_info=False
+        )
     else:
-        extra_kwargs = dict()
+        raise NotImplementedError()
 
     # Make environment.
-    env = gymnasium.make(env_name, render_mode='rgb_array', height=height, width=width, **extra_kwargs)
+    env = gymnasium.make(env_name, **extra_kwargs)
 
     if 'humanoid' in env_name or 'ant' in env_name:
         env = CoverageWrapper(env, ['.*position'])

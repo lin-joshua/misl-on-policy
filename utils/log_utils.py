@@ -7,6 +7,7 @@ import absl.flags as flags
 import ml_collections
 import numpy as np
 import wandb
+from sklearn.decomposition import PCA
 import matplotlib.pyplot as plt
 from PIL import Image, ImageEnhance
 
@@ -179,8 +180,6 @@ def get_skill_colors(skills, color_range=4):
         skill_colors = np.c_[skill_colors, np.full(len(skill_colors), 0.8)]
     else:
         if skill_dim > 3 and num_skills >= 3:
-            from sklearn.decomposition import PCA
-
             pca = PCA(n_components=3)
             # Add random noises to break symmetry.
             pca_skills = np.vstack((skills, np.random.randn(skill_dim, skill_dim)))
@@ -207,11 +206,24 @@ def get_coverage_fig(trajs):
         traj_infos['skills'].append(traj['skill'][0])
         traj_infos['coords'].append(traj['coord'])
 
+    for k, v in traj_infos.items():
+        traj_infos[k] = np.asarray(v)
+
     skill_colors = get_skill_colors(traj_infos['skills'])
+
+    traj_coords = traj_infos['coords']
+    coord_dim = traj_coords.shape[-1]
+    assert coord_dim >= 2
+    if coord_dim > 2:
+        flatten_traj_coords = traj_coords.reshape([-1, coord_dim])
+        pca = PCA(n_components=2)
+        pca.fit(flatten_traj_coords)
+        flatten_traj_coords = pca.transform(flatten_traj_coords)
+        traj_coords = flatten_traj_coords.reshape([*traj_coords.shape[:-1], 2])
 
     fig, ax = plt.figure(dpi=300), plt.gca()
     square_axis_limit = 0.0
-    for coords, color in zip(traj_infos['coords'], skill_colors):
+    for coords, color in zip(traj_coords, skill_colors):
         coords = np.array(coords)
         ax.plot(coords[:, 0], coords[:, 1], color=color, linewidth=0.7)
 
@@ -221,5 +233,11 @@ def get_coverage_fig(trajs):
 
     ax.axis([-square_axis_limit, square_axis_limit, -square_axis_limit, square_axis_limit])
     ax.set_aspect('equal')
+    if coord_dim == 2:
+        ax.set_xlabel('x', fontsize=12)
+        ax.set_ylabel('y', fontsize=12)
+    else:
+        ax.set_xlabel('PCA dim 0', fontsize=12)
+        ax.set_ylabel('PCA dim 1', fontsize=12)
 
     return wandb.Image(fig, file_type='png')
