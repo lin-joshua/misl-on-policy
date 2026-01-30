@@ -35,21 +35,21 @@ class CoverageWrapper(gymnasium.Wrapper):
         return ob, reward, terminated, truncated, info
 
 
-def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
+def make_online_env(env_name, coord_rounding_decimals=0, height=None, width=None):
     """Make online environment.
 
     Args:
         env_name: Name of the environment.
-        height: Height of the rendered image.
-        width: Width of the rendered image.
-        coord_rounding_decimals: Rounding decimals used to compute the state coverage.
+        coord_rounding_decimals: Rounding decimals used to compute the state coverage (optional).
+        height: Height of the rendered image (optional).
+        width: Width of the rendered image (optional).
     """
     import ogbench.online_locomotion  # noqa
     import ogbench.locomaze  # noqa
     import ogbench.manipspace  # noqa
 
     # Set camera.
-    extra_kwargs = dict(height=height, width=width)
+    extra_kwargs = dict()
     if 'humanoid' in env_name or 'ant' in env_name:
         extra_kwargs.update(
             render_mode='rgb_array',
@@ -62,8 +62,8 @@ def make_online_env(env_name, height=200, width=200, coord_rounding_decimals=0):
     elif 'cube' in env_name or 'scene' in env_name:
         if 'visual' in env_name:
             extra_kwargs.update(
-                height=64,
-                width=64,
+                height=64 if height is None else height,
+                width=64 if width is None else width,
             )
         extra_kwargs.update(
             visualize_info=False
