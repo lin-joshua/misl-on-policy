@@ -70,7 +70,7 @@ def evaluate(
         traj = defaultdict(list)
         should_render = i >= num_eval_episodes
 
-        observation, info = env.reset(options=dict(width=200, height=200))
+        observation, info = env.reset()
         done = False
         step = 0
         if config['agent_name'] in ['csf']:
