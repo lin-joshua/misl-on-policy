@@ -17,7 +17,12 @@ from envs.online_env_utils import make_online_env
 from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten
 from utils.flax_utils import restore_agent, save_agent
-from utils.log_utils import CsvLogger, get_exp_name, get_flag_dict, get_wandb_video, get_coverage_fig, setup_wandb
+from utils.log_utils import (
+    CsvLogger, 
+    get_exp_name, get_flag_dict, 
+    get_wandb_video, get_coverage_fig, 
+    setup_wandb
+)
 
 FLAGS = flags.FLAGS
 
@@ -91,7 +96,7 @@ def main(_):
     )
     if config['agent_name'] in ['csf']:
         example_transition.update(
-            dict(skills=np.zeros(config['skill_dim']))
+            dict(latents=np.zeros(config['latent_dim']))
         )
 
     replay_buffer = ReplayBuffer.create(example_transition, size=FLAGS.buffer_size)
@@ -125,11 +130,11 @@ def main(_):
 
     ob, _ = env.reset()
     if config['agent_name'] in ['csf']:
-        expl_rng, skill_rng = jax.random.split(expl_rng)
-        skill = agent.sample_skills(1, seed=skill_rng).squeeze(0)
-        skill = np.array(skill)
+        expl_rng, latent_rng = jax.random.split(expl_rng)
+        latent = agent.sample_latents(1, seed=latent_rng).squeeze(0)
+        latent = np.array(latent)
     else:
-        skill = None
+        latent = None
     for i in tqdm.tqdm(range(1, FLAGS.train_steps + 1), smoothing=0.1, dynamic_ncols=True):
         # Sample transition.
         if i < FLAGS.seed_steps:
@@ -137,7 +142,7 @@ def main(_):
         else:
             expl_rng, action_rng = jax.random.split(expl_rng)
             if config['agent_name'] in ['csf']:
-                action = agent.sample_actions(observations=ob, skills=skill, seed=action_rng)
+                action = agent.sample_actions(observations=ob, latents=latent, seed=action_rng)
             else:
                 action = agent.sample_actions(observations=ob, seed=action_rng)
 
@@ -151,7 +156,7 @@ def main(_):
                 rewards=reward,
                 masks=float(not terminated),
                 next_observations=next_ob,
-                skills=skill,
+                latents=latent,
             )
         )
         ob = next_ob
@@ -160,9 +165,9 @@ def main(_):
             expl_metrics = {f'exploration/{k}': np.mean(v) for k, v in flatten(info).items()}
             ob, _ = env.reset()
             if config['agent_name'] in ['csf']:
-                expl_rng, skill_rng = jax.random.split(expl_rng)
-                skill = agent.sample_skills(1, seed=skill_rng).squeeze(0)
-                skill = np.array(skill)
+                expl_rng, latent_rng = jax.random.split(expl_rng)
+                latent = agent.sample_latents(1, seed=latent_rng).squeeze(0)
+                latent = np.array(latent)
 
         if replay_buffer.size < FLAGS.seed_steps:
             continue

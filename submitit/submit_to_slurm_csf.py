@@ -20,7 +20,7 @@ def main():
                           'rinse.cs.princeton.edu', 'spin.cs.princeton.edu']:
         log_root_dir = '/n/fs/rl-chongyiz'
         partition = None
-        account = 'pnlp'
+        account = 'allcs'
     elif cluster_name == 'neuronic.cs.princeton.edu':
         log_root_dir = '/n/fs/prl-chongyiz'
         partition = 'all'
@@ -40,7 +40,7 @@ def main():
         slurm_mem="16G",
         slurm_gpus_per_node=1,
         slurm_stderr_to_stdout=True,
-        slurm_array_parallelism=20,
+        slurm_array_parallelism=30,
     )
 
     with executor.batch():  # job array
@@ -51,81 +51,85 @@ def main():
                         for repr_layer_norm in [True]:
                             for sf_layer_norm in [True]:
                                 for actor_layer_norm in [True]:
-                                    for logsumexp_coef in [0.03, 0.3, 3.0, 30.0]:
-                                        for backup_entropy in [True]:
-                                            for normalize_q_loss in [False]:
-                                                for seed in [10, 20]:
-                                                    exp_name = f"{datetime.today().strftime('%Y%m%d')}_csf_{env_name}_train_steps={train_steps}_coord_dec={coord_rounding_decimals}_discount={discount}_repr_ln={repr_layer_norm}_sf_ln={sf_layer_norm}_actor_ln={actor_layer_norm}_logsumexp_coef={logsumexp_coef}_backup_entropy={backup_entropy}_norm_q={normalize_q_loss}"
-                                                    log_dir = os.path.expanduser(
-                                                        f"{log_root_dir}/exp_logs/misl_logs/csf/{exp_name}/{seed}")
+                                    for normalize_repr in [False, True]:
+                                        for latent_dim in [2, 64, 512]:
+                                            for logsumexp_coef in [0.3, 3.0, 1.0]:
+                                                for backup_entropy in [False, True]:
+                                                    for normalize_q_loss in [False]:
+                                                        for seed in [10, 20]:
+                                                            exp_name = f"{datetime.today().strftime('%Y%m%d')}_csf_{env_name}_train_steps={train_steps}_coord_dec={coord_rounding_decimals}_discount={discount}_repr_ln={repr_layer_norm}_sf_ln={sf_layer_norm}_actor_ln={actor_layer_norm}_norm_repr={normalize_repr}_latent_dim={latent_dim}_logsumexp_coef={logsumexp_coef}_backup_entropy={backup_entropy}_norm_q={normalize_q_loss}"
+                                                            log_dir = os.path.expanduser(
+                                                                f"{log_root_dir}/exp_logs/misl_logs/csf/{exp_name}/{seed}")
 
-                                                    # change the log folder of slurm executor
-                                                    submitit_log_dir = os.path.join(os.path.dirname(log_dir),
-                                                                                    'submitit')
-                                                    executor._executor.folder = Path(
-                                                        submitit_log_dir).expanduser().absolute()
+                                                            # change the log folder of slurm executor
+                                                            submitit_log_dir = os.path.join(os.path.dirname(log_dir),
+                                                                                            'submitit')
+                                                            executor._executor.folder = Path(
+                                                                submitit_log_dir).expanduser().absolute()
 
-                                                    cmds = f"""
-                                                        unset PYTHONPATH;
-                                                        source $HOME/.zshrc;
-                                                        conda activate ogbench;
-                                                        which python;
-                                                        echo $CONDA_PREFIX;
-        
-                                                        echo job_id: $SLURM_ARRAY_JOB_ID;
-                                                        echo task_id: $SLURM_ARRAY_TASK_ID;
-                                                        squeue -j $SLURM_JOB_ID -o "%.18i %.9P %.8j %.8u %.2t %.6D %.5C %.11m %.11l %.12N";
-                                                        echo seed: {seed};
-        
-                                                        export PROJECT_DIR=$PWD;
-                                                        export PYTHONPATH=$HOME/research/misl-in-jax;
-                                                        export PATH="$PATH":"$CONDA_PREFIX"/bin;
-                                                        export CUDA_VISIBLE_DEVICES=0;
-                                                        export MUJOCO_GL=egl;
-                                                        export PYOPENGL_PLATFORM=egl;
-                                                        export EGL_DEVICE_ID=0;
-                                                        source $HOME/env_vars.sh;
-                                                        export D4RL_SUPPRESS_IMPORT_ERROR=1;
-                                                        export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$HOME/.mujoco/mujoco210/bin:/usr/lib/nvidia;
-                                                        export XLA_FLAGS=--xla_gpu_triton_gemm_any=true;
-        
-                                                        rm -rf {log_dir};
-                                                        mkdir -p {log_dir};
-                                                        python $PROJECT_DIR/main_online.py \
-                                                            --enable_wandb=1 \
-                                                            --wandb_mode=offline \
-                                                            --env_name={env_name} \
-                                                            --train_steps={train_steps} \
-                                                            --coord_rounding_decimals={coord_rounding_decimals} \
-                                                            --log_interval=5_000 \
-                                                            --eval_interval=100_000 \
-                                                            --save_interval=1_000_000 \
-                                                            --eval_episodes=50 \
-                                                            --agent=agents/csf.py \
-                                                            --agent.discount={discount} \
-                                                            --agent.repr_layer_norm={repr_layer_norm} \
-                                                            --agent.sf_layer_norm={sf_layer_norm} \
-                                                            --agent.actor_layer_norm={actor_layer_norm} \
-                                                            --agent.logsumexp_coef={logsumexp_coef} \
-                                                            --agent.backup_entropy={backup_entropy} \
-                                                            --agent.normalize_q_loss={normalize_q_loss} \
-                                                            --seed={seed} \
-                                                            --save_dir={log_dir} \
-                                                        2>&1 | tee {log_dir}/stream.log;
-        
-                                                        export SUBMITIT_RECORD_FILENAME={log_dir}/submitit_"$SLURM_ARRAY_JOB_ID"_"$SLURM_ARRAY_TASK_ID".txt;
-                                                        echo "{submitit_log_dir}/"$SLURM_ARRAY_JOB_ID"_"$SLURM_ARRAY_TASK_ID"_submitted.pkl" >> "$SUBMITIT_RECORD_FILENAME";
-                                                        echo "{submitit_log_dir}/"$SLURM_ARRAY_JOB_ID"_submission.sh" >> "$SUBMITIT_RECORD_FILENAME";
-                                                        echo "{submitit_log_dir}/"$SLURM_ARRAY_JOB_ID"_"$SLURM_ARRAY_TASK_ID"_0_log.out" >> "$SUBMITIT_RECORD_FILENAME";
-                                                        echo "{submitit_log_dir}/"$SLURM_ARRAY_JOB_ID"_"$SLURM_ARRAY_TASK_ID"_0_result.pkl" >> "$SUBMITIT_RECORD_FILENAME";
-                                                    """
+                                                            cmds = f"""
+                                                                unset PYTHONPATH;
+                                                                source $HOME/.zshrc;
+                                                                conda activate ogbench;
+                                                                which python;
+                                                                echo $CONDA_PREFIX;
+                
+                                                                echo job_id: $SLURM_ARRAY_JOB_ID;
+                                                                echo task_id: $SLURM_ARRAY_TASK_ID;
+                                                                squeue -j $SLURM_JOB_ID -o "%.18i %.9P %.8j %.8u %.2t %.6D %.5C %.11m %.11l %.12N";
+                                                                echo seed: {seed};
+                
+                                                                export PROJECT_DIR=$PWD;
+                                                                export PYTHONPATH=$HOME/research/misl-in-jax;
+                                                                export PATH="$PATH":"$CONDA_PREFIX"/bin;
+                                                                export CUDA_VISIBLE_DEVICES=0;
+                                                                export MUJOCO_GL=egl;
+                                                                export PYOPENGL_PLATFORM=egl;
+                                                                export EGL_DEVICE_ID=0;
+                                                                source $HOME/env_vars.sh;
+                                                                export D4RL_SUPPRESS_IMPORT_ERROR=1;
+                                                                export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$HOME/.mujoco/mujoco210/bin:/usr/lib/nvidia;
+                                                                export XLA_FLAGS=--xla_gpu_triton_gemm_any=true;
+                
+                                                                rm -rf {log_dir};
+                                                                mkdir -p {log_dir};
+                                                                python $PROJECT_DIR/main_online.py \
+                                                                    --enable_wandb=1 \
+                                                                    --wandb_mode=offline \
+                                                                    --env_name={env_name} \
+                                                                    --train_steps={train_steps} \
+                                                                    --coord_rounding_decimals={coord_rounding_decimals} \
+                                                                    --log_interval=5_000 \
+                                                                    --eval_interval=100_000 \
+                                                                    --save_interval=1_000_000 \
+                                                                    --eval_episodes=50 \
+                                                                    --agent=agents/csf.py \
+                                                                    --agent.discount={discount} \
+                                                                    --agent.repr_layer_norm={repr_layer_norm} \
+                                                                    --agent.sf_layer_norm={sf_layer_norm} \
+                                                                    --agent.actor_layer_norm={actor_layer_norm} \
+                                                                    --agent.normalize_repr={normalize_repr} \
+                                                                    --agent.latent_dim={latent_dim} \
+                                                                    --agent.logsumexp_coef={logsumexp_coef} \
+                                                                    --agent.backup_entropy={backup_entropy} \
+                                                                    --agent.normalize_q_loss={normalize_q_loss} \
+                                                                    --seed={seed} \
+                                                                    --save_dir={log_dir} \
+                                                                2>&1 | tee {log_dir}/stream.log;
+                
+                                                                export SUBMITIT_RECORD_FILENAME={log_dir}/submitit_"$SLURM_ARRAY_JOB_ID"_"$SLURM_ARRAY_TASK_ID".txt;
+                                                                echo "{submitit_log_dir}/"$SLURM_ARRAY_JOB_ID"_"$SLURM_ARRAY_TASK_ID"_submitted.pkl" >> "$SUBMITIT_RECORD_FILENAME";
+                                                                echo "{submitit_log_dir}/"$SLURM_ARRAY_JOB_ID"_submission.sh" >> "$SUBMITIT_RECORD_FILENAME";
+                                                                echo "{submitit_log_dir}/"$SLURM_ARRAY_JOB_ID"_"$SLURM_ARRAY_TASK_ID"_0_log.out" >> "$SUBMITIT_RECORD_FILENAME";
+                                                                echo "{submitit_log_dir}/"$SLURM_ARRAY_JOB_ID"_"$SLURM_ARRAY_TASK_ID"_0_result.pkl" >> "$SUBMITIT_RECORD_FILENAME";
+                                                            """
 
-                                                    cmd_func = submitit.helpers.CommandFunction([
-                                                        "/bin/zsh", "-c",
-                                                        cmds,
-                                                    ], verbose=True)
+                                                            cmd_func = submitit.helpers.CommandFunction([
+                                                                "/bin/zsh", "-c",
+                                                                cmds,
+                                                            ], verbose=True)
 
-                                                    executor.submit(cmd_func)
+                                                            executor.submit(cmd_func)
 
 
 if __name__ == "__main__":
