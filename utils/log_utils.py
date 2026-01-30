@@ -149,67 +149,67 @@ def get_wandb_video(renders=None, n_cols=None, fps=15):
     return wandb.Video(renders, fps=fps, format='mp4')
 
 
-def get_skill_colors(skills, color_range=4):
-    # normalize skills
-    skills = skills / np.linalg.norm(skills, axis=-1, keepdims=True) * color_range
+def get_latent_colors(latents, color_range=4):
+    # normalize latents
+    latents = latents / np.linalg.norm(latents, axis=-1, keepdims=True) * color_range
 
-    num_skills, skill_dim = skills.shape[0], skills.shape[1]
+    num_latents, latent_dim = latents.shape[0], latents.shape[1]
 
-    if skill_dim <= 2:
-        # Use a predefined skill color scheme
-        if skill_dim == 1:
-            skills_2d = []
+    if latent_dim <= 2:
+        # Use a predefined latent color scheme
+        if latent_dim == 1:
+            latents_2d = []
             d = 2.
-            for i in range(len(skills)):
-                skill = skills[i][0]
-                if skill < 0:
-                    abs_value = -skill
-                    skills_2d.append((d - abs_value * d, d))
+            for i in range(len(latents)):
+                latent = latents[i][0]
+                if latent < 0:
+                    abs_value = -latent
+                    latents_2d.append((d - abs_value * d, d))
                 else:
-                    abs_value = skill
-                    skills_2d.append((d, d - abs_value * d))
-            skills = np.array(skills_2d)
-        skills = np.array(skills)
+                    abs_value = latent
+                    latents_2d.append((d, d - abs_value * d))
+            latents = np.array(latents_2d)
+        latents = np.array(latents)
 
-        skill_colors = (skills - (-color_range)) / (color_range - (-color_range))
-        skill_colors = np.hstack((
-            skill_colors,
-            (2 - np.sum(skill_colors, axis=1, keepdims=True)) / 2,
+        latent_colors = (latents - (-color_range)) / (color_range - (-color_range))
+        latent_colors = np.hstack((
+            latent_colors,
+            (2 - np.sum(latent_colors, axis=1, keepdims=True)) / 2,
         ))
-        skill_colors = np.clip(skill_colors, 0, 1)
-        skill_colors = np.c_[skill_colors, np.full(len(skill_colors), 0.8)]
+        latent_colors = np.clip(latent_colors, 0, 1)
+        latent_colors = np.c_[latent_colors, np.full(len(latent_colors), 0.8)]
     else:
-        if skill_dim > 3 and num_skills >= 3:
+        if latent_dim > 3 and num_latents >= 3:
             pca = PCA(n_components=3)
             # Add random noises to break symmetry.
-            pca_skills = np.vstack((skills, np.random.randn(skill_dim, skill_dim)))
-            pca.fit(pca_skills)
-            skill_colors = np.array(pca.transform(skills))
-        elif skill_dim > 3 and num_skills < 3:
-            skill_colors = skills[:, :3]
-        elif skill_dim == 3:
-            skill_colors = skills
+            pca_latents = np.vstack((latents, np.random.randn(latent_dim, latent_dim)))
+            pca.fit(pca_latents)
+            latent_colors = np.array(pca.transform(latents))
+        elif latent_dim > 3 and num_latents < 3:
+            latent_colors = latents[:, :3]
+        elif latent_dim == 3:
+            latent_colors = latents
 
         max_colors = np.array([color_range] * 3)
         min_colors = np.array([-color_range] * 3)
         if all((max_colors - min_colors) > 0):
-            skill_colors = (skill_colors - min_colors) / (max_colors - min_colors)
-        skill_colors = np.clip(skill_colors, 0, 1)
+            latent_colors = (latent_colors - min_colors) / (max_colors - min_colors)
+        latent_colors = np.clip(latent_colors, 0, 1)
 
-        skill_colors = np.c_[skill_colors, np.full(len(skill_colors), 0.8)]
+        latent_colors = np.c_[latent_colors, np.full(len(latent_colors), 0.8)]
 
-    return skill_colors
+    return latent_colors
 
 def get_coverage_fig(trajs):
     traj_infos = defaultdict(list)
     for traj in trajs:
-        traj_infos['skills'].append(traj['skill'][0])
+        traj_infos['latents'].append(traj['latent'][0])
         traj_infos['coords'].append(traj['coord'])
 
     for k, v in traj_infos.items():
         traj_infos[k] = np.asarray(v)
 
-    skill_colors = get_skill_colors(traj_infos['skills'])
+    latent_colors = get_latent_colors(traj_infos['latents'])
 
     traj_coords = traj_infos['coords']
     coord_dim = traj_coords.shape[-1]
@@ -223,7 +223,7 @@ def get_coverage_fig(trajs):
 
     fig, ax = plt.figure(dpi=300), plt.gca()
     square_axis_limit = 0.0
-    for coords, color in zip(traj_coords, skill_colors):
+    for coords, color in zip(traj_coords, latent_colors):
         coords = np.array(coords)
         ax.plot(coords[:, 0], coords[:, 1], color=color, linewidth=0.7)
 
