@@ -73,7 +73,7 @@ def evaluate(
         observation, info = env.reset()
         done = False
         step = 0
-        if config['agent_name'] in ['csf']:
+        if config['agent_name'] in ['csf', 'metra']:
             latent = sample_latent_fn(1).squeeze(0)
             latent = np.array(latent)
         else:
