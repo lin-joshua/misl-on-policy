@@ -59,9 +59,9 @@ def evaluate(
     """
     actor_fn = supply_rng(agent.sample_actions, rng=jax.random.PRNGKey(np.random.randint(0, 2**32)))
     if config['agent_name'] in ['csf']:
-        sample_skill_fn = supply_rng(agent.sample_skills, rng=jax.random.PRNGKey(np.random.randint(0, 2**32)))
+        sample_latent_fn = supply_rng(agent.sample_latents, rng=jax.random.PRNGKey(np.random.randint(0, 2**32)))
     else:
-        sample_skill_fn = None
+        sample_latent_fn = None
     trajs = []
     stats = defaultdict(list)
 
@@ -70,18 +70,18 @@ def evaluate(
         traj = defaultdict(list)
         should_render = i >= num_eval_episodes
 
-        observation, info = env.reset()
+        observation, info = env.reset(options=dict(width=200, height=200))
         done = False
         step = 0
         if config['agent_name'] in ['csf']:
-            skill = sample_skill_fn(1).squeeze(0)
-            skill = np.array(skill)
+            latent = sample_latent_fn(1).squeeze(0)
+            latent = np.array(latent)
         else:
-            skill = None
+            latent = None
         render = []
         while not done:
-            if config['agent_name'] in ['csf']:
-                action = actor_fn(observations=observation, skills=skill, temperature=eval_temperature)
+            if config['agent_name'] in ['csf', 'metra']:
+                action = actor_fn(observations=observation, latents=latent, temperature=eval_temperature)
             else:
                 action = actor_fn(observations=observation, temperature=eval_temperature)
             action = np.array(action)
@@ -98,7 +98,7 @@ def evaluate(
             transition = dict(
                 observation=observation,
                 next_observation=next_observation,
-                skill=skill,
+                latent=latent,
                 action=action,
                 reward=reward,
                 coord=info.get('coverage_coords', np.zeros(2)),
