@@ -23,15 +23,19 @@ class CSFAgent(flax.struct.PyTreeNode):
         """Compute the state representation loss."""
         observations = batch['observations']
         next_observations = batch['next_observations']
-        skills = batch['skills']
+        latents = batch['latents']
 
-        state_repr = self.network.select('repr')(observations, params=grad_params)
-        next_state_repr = self.network.select('repr')(next_observations, params=grad_params)
+        state_reprs = self.network.select('repr')(observations, params=grad_params)
+        next_state_reprs = self.network.select('repr')(next_observations, params=grad_params)
+        if self.config['normalize_repr']:
+            state_reprs = state_reprs / jnp.linalg.norm(
+                state_reprs, axis=-1, keepdims=True) * jnp.sqrt(self.config['latent_dim'])
+            next_state_reprs = next_state_reprs / jnp.linalg.norm(
+                next_state_reprs, axis=-1, keepdims=True) * jnp.sqrt(self.config['latent_dim'])
 
-        # TODO: add temp parameter
-        logits = jnp.einsum('ik,jk->ij', next_state_repr - state_repr, skills)
+        logits = jnp.einsum('ik,jk->ij', next_state_reprs - state_reprs, latents)
         inners = jnp.diag(logits)
-        log_sum_exps  = jax.nn.logsumexp(logits, axis=-1)
+        log_sum_exps = jax.nn.logsumexp(logits, axis=-1)
 
         repr_loss = -(inners - self.config['logsumexp_coef'] * log_sum_exps).mean()
 
@@ -49,21 +53,24 @@ class CSFAgent(flax.struct.PyTreeNode):
         next_observations = batch['next_observations']
         actions = batch['actions']
         masks = batch['masks']
-        skills = batch['skills']
+        latents = batch['latents']
 
         next_dist = self.network.select('actor')(
-            next_observations, skills, goal_encoded=True)
+            next_observations, latents, goal_encoded=True)
         next_actions, next_log_probs = next_dist.sample_and_log_prob(
             seed=sample_rng)
         next_actions = jnp.clip(next_actions, -1, 1)
 
-        state_repr = self.network.select('repr')(observations)
-        next_state_repr = self.network.select('repr')(next_observations)
+        state_reprs = self.network.select('repr')(observations)
+        next_state_reprs = self.network.select('repr')(next_observations)
+        if self.config['normalize_repr']:
+            state_reprs = state_reprs / jnp.linalg.norm(state_reprs) * jnp.sqrt(self.config['latent_dim'])
+            next_state_reprs = next_state_reprs / jnp.linalg.norm(next_state_reprs) * jnp.sqrt(self.config['latent_dim'])
 
         next_sf = self.network.select('target_sf')(
-            next_observations, skills, next_actions, goal_encoded=True)
+            next_observations, latents, next_actions, goal_encoded=True)
 
-        next_qs = jnp.einsum('ijk,jk->ij', next_sf, skills)
+        next_qs = jnp.einsum('ijk,jk->ij', next_sf, latents)
         if self.config['q_agg'] == 'min':
             min_idxs = next_qs.argmin(axis=0)
             next_sf = next_sf[jnp.arange(2), min_idxs]
@@ -72,21 +79,21 @@ class CSFAgent(flax.struct.PyTreeNode):
         else:
             raise NotImplementedError
 
-        target_sf = (next_state_repr - state_repr) + self.config['discount'] * masks[..., None] * next_sf
+        target_sf = (next_state_reprs - state_reprs) + self.config['discount'] * masks[..., None] * next_sf
         if self.config['backup_entropy']:
             # Add the entropy term to the target Q value.
             target_sf = (
-                target_sf - self.config['discount'] * (masks * next_log_probs * self.network.select('alpha')())[..., None] * skills
+                target_sf - self.config['discount'] * (masks * next_log_probs * self.network.select('alpha')())[..., None] * latents
             )
 
         sf = self.network.select('sf')(
-            observations, skills, actions,
+            observations, latents, actions,
             goal_encoded=True, params=grad_params,
         )
         sf_loss = jnp.square(sf - target_sf[None]).mean()
 
         # for logging
-        q = jnp.einsum('ijk,jk->ij', sf, skills)
+        q = jnp.einsum('ijk,jk->ij', sf, latents)
 
         return sf_loss, {
             'critic_loss': sf_loss,
@@ -98,18 +105,18 @@ class CSFAgent(flax.struct.PyTreeNode):
     def actor_loss(self, batch, grad_params, rng):
         """Compute the actor loss (reparameterized policy gradients)."""
         observations = batch['observations']
-        skills = batch['skills']
+        latents = batch['latents']
 
         dist = self.network.select('actor')(
-            observations, skills, goal_encoded=True,
+            observations, latents, goal_encoded=True,
             params=grad_params
         )
         actions, log_probs = dist.sample_and_log_prob(seed=rng)
         actions = jnp.clip(actions, -1, 1)
 
         # Actor loss.
-        sfs = self.network.select('sf')(observations, skills, actions, goal_encoded=True)
-        qs = jnp.einsum('ijk,jk->ij', sfs, skills)
+        sfs = self.network.select('sf')(observations, latents, actions, goal_encoded=True)
+        qs = jnp.einsum('ijk,jk->ij', sfs, latents)
         if self.config['q_agg'] == 'min':
             q = qs.min(axis=0)
         elif self.config['q_agg'] == 'mean':
@@ -195,26 +202,25 @@ class CSFAgent(flax.struct.PyTreeNode):
 
         return self.replace(network=new_network, rng=new_rng), info
 
-    @partial(jax.jit, static_argnames=('batch_size',))
-    def sample_skills(self, batch_size, seed):
-        skills = jax.random.normal(seed, shape=(batch_size, self.config['skill_dim']))
-        # skills = skills / jnp.linalg.norm(
-        #     skills, axis=-1, keepdims=True) * jnp.sqrt(self.config['skill_dim'])
-        skills = skills / jnp.linalg.norm(skills, axis=-1, keepdims=True)
+    @partial(jax.jit, static_argnames=('batch_size', ))
+    def sample_latents(self, batch_size, seed):
+        latents = jax.random.normal(seed, shape=(batch_size, self.config['latent_dim']))
+        latents = latents / jnp.linalg.norm(
+            latents, axis=-1, keepdims=True) * jnp.sqrt(self.config['latent_dim'])
 
-        return skills
+        return latents
 
     @jax.jit
     def sample_actions(
         self,
         observations,
-        skills=None,
+        latents=None,
         seed=None,
         temperature=1.0,
     ):
         """Sample actions from the actor."""
         dist = self.network.select('actor')(
-            observations, skills,
+            observations, latents,
             goal_encoded=True,
             temperature=temperature,
         )
@@ -242,7 +248,7 @@ class CSFAgent(flax.struct.PyTreeNode):
         ex_observations = example_batch['observations']
         ex_actions = example_batch['actions']
         action_dim = ex_actions.shape[-1]
-        ex_skills = jnp.zeros((ex_observations.shape[0], config['skill_dim']))
+        ex_latents = jnp.zeros((ex_observations.shape[0], config['latent_dim']))
 
         if config['target_entropy'] is None:
             config['target_entropy'] = -config['target_entropy_multiplier'] * action_dim
@@ -257,7 +263,7 @@ class CSFAgent(flax.struct.PyTreeNode):
 
         # state representation
         repr_def = Value(
-            value_dim=config['skill_dim'],
+            value_dim=config['latent_dim'],
             hidden_dims=config['repr_hidden_dims'],
             layer_norm=config['repr_layer_norm'],
             num_ensembles=1,
@@ -266,7 +272,7 @@ class CSFAgent(flax.struct.PyTreeNode):
 
         # successor features
         sf_def = GCValue(
-            value_dim=config['skill_dim'],
+            value_dim=config['latent_dim'],
             hidden_dims=config['sf_hidden_dims'],
             layer_norm=config['sf_layer_norm'],
             num_ensembles=2,
@@ -290,9 +296,9 @@ class CSFAgent(flax.struct.PyTreeNode):
 
         network_info = dict(
             repr=(repr_def, (ex_observations, )),
-            sf=(sf_def, (ex_observations, ex_skills, ex_actions, True)),
-            target_sf=(copy.deepcopy(sf_def), (ex_observations, ex_skills, ex_actions, True)),
-            actor=(actor_def, (ex_observations, ex_skills, True)),
+            sf=(sf_def, (ex_observations, ex_latents, ex_actions, True)),
+            target_sf=(copy.deepcopy(sf_def), (ex_observations, ex_latents, ex_actions, True)),
+            actor=(actor_def, (ex_observations, ex_latents, True)),
             alpha=(alpha_def, ()),
         )
 
@@ -314,23 +320,24 @@ def get_config():
     config = ml_collections.ConfigDict(
         dict(
             # agent hyperparameters
-            agent_name='csf',  # agent name
-            lr=3e-4,  # learning rate
-            batch_size=256,  # batch size
-            repr_hidden_dims=(512, 512, 512, 512),  # state representation network hidden dimensions
-            sf_hidden_dims=(512, 512, 512, 512),  # successor feature network hidden dimensions
-            actor_hidden_dims=(512, 512, 512, 512),  # actor network hidden dimensions
-            repr_layer_norm=True,  # whether to use layer normalization for the state representations.
+            agent_name='csf',  # Agent name.
+            lr=3e-4,  # Learning rate.
+            batch_size=256,  # Batch size.
+            repr_hidden_dims=(512, 512, 512, 512),  # State representation network hidden dimensions.
+            sf_hidden_dims=(512, 512, 512, 512),  # Successor feature network hidden dimensions.
+            actor_hidden_dims=(512, 512, 512, 512),  # Actor network hidden dimensions.
+            repr_layer_norm=True,  # Whether to use layer normalization for the state representations.
             sf_layer_norm=True,  # Whether to use layer normalization for the successor features.
             actor_layer_norm=True,  # Whether to use layer normalization for the actor.
-            discount=0.99,  # discount factor
-            tau=0.005,  # target network update rate
+            discount=0.99,  # Discount factor.
+            tau=0.005,  # Target network update rate.
             tanh_squash=True,  # Whether to squash actions with tanh.
             state_dependent_std=True,  # Whether to use state-dependent standard deviations for actor.
             actor_fc_scale=0.01,  # Final layer initialization scale for actor.
-            skill_dim=2,  # skill dimension
+            normalize_repr=False,  # Whether to normalize the state representation.
+            latent_dim=2,  # Latent dimension.
             q_agg='mean',  # Aggregation function for the Q values.
-            logsumexp_coef=1.0,  # coefficient for the logsumexp term.
+            logsumexp_coef=1.0,  # Coefficient for the logsumexp term.
             target_entropy=ml_collections.config_dict.placeholder(float),  # Target entropy (None for automatic tuning).
             target_entropy_multiplier=0.5,  # Multiplier to dim(A) for target entropy.
             backup_entropy=False,  # Whether to back up entropy in the critic loss.
