@@ -164,7 +164,7 @@ def main(_):
         if terminated or truncated:
             expl_metrics = {f'exploration/{k}': np.mean(v) for k, v in flatten(info).items()}
             ob, _ = env.reset()
-            if config['agent_name'] in ['csf']:
+            if config['agent_name'] in ['csf', 'metra']:
                 expl_rng, latent_rng = jax.random.split(expl_rng)
                 latent = agent.sample_latents(1, seed=latent_rng).squeeze(0)
                 latent = np.array(latent)

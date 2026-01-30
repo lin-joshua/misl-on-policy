@@ -265,9 +265,9 @@ def get_config():
             flow_steps=10,  # Number of flow steps.
             normalize_q_loss=False,  # Whether to normalize the Q loss.
             encoder=ml_collections.config_dict.placeholder(str),  # Visual encoder name (None, 'impala_small', etc.).
-            # Skill parameters (for datasets with skills).
-            use_skills=False,  # Whether skills are present in the dataset.
-            skill_dim=2,  # Dimension of skill vectors (if used).
+            # latent parameters (for datasets with latents).
+            use_latents=False,  # Whether latents are present in the dataset.
+            latent_dim=2,  # Dimension of latent vectors (if used).
         )
     )
     return config
