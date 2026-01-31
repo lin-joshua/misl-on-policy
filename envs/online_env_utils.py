@@ -2,7 +2,7 @@ import re
 import numpy as np
 import gymnasium
 
-from envs.env_utils import EpisodeMonitor
+from envs.env_utils import EpisodeMonitor, FrameStackWrapper
 
 
 class CoverageWrapper(gymnasium.Wrapper):
@@ -35,11 +35,12 @@ class CoverageWrapper(gymnasium.Wrapper):
         return ob, reward, terminated, truncated, info
 
 
-def make_online_env(env_name, coord_rounding_decimals=0, height=None, width=None):
+def make_online_env(env_name, frame_stack=None, coord_rounding_decimals=0, height=None, width=None):
     """Make online environment.
 
     Args:
         env_name: Name of the environment.
+        frame_stack: Number of frame stacks (optional).
         coord_rounding_decimals: Rounding decimals used to compute the state coverage (optional).
         height: Height of the rendered image (optional).
         width: Width of the rendered image (optional).
@@ -59,7 +60,7 @@ def make_online_env(env_name, coord_rounding_decimals=0, height=None, width=None
             extra_kwargs.update(
                 terminate_when_unhealthy=False,
             )
-    elif 'cube' in env_name or 'scene' in env_name:
+    elif 'cube' in env_name:
         if 'visual' in env_name:
             extra_kwargs.update(
                 height=64 if height is None else height,
@@ -82,5 +83,10 @@ def make_online_env(env_name, coord_rounding_decimals=0, height=None, width=None
         raise NotImplementedError
 
     env = EpisodeMonitor(env, coord_rounding_decimals=coord_rounding_decimals)
+    
+    if frame_stack is not None:
+        env = FrameStackWrapper(env, frame_stack)
+
+    env.reset()
 
     return env

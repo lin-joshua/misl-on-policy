@@ -10,6 +10,7 @@
             "request": "launch",
             "program": "/u/cz8792/research/misl-in-jax/main_online.py",
             "console": "integratedTerminal",
+            "justMyCode": false,
             "args": [
                 "--enable_wandb", "0",
                 "--save_dir", "/n/fs/rl-chongyiz/exp_logs/misl_logs/csf/debug",
@@ -21,6 +22,8 @@
                 "--eval_interval", "100",
                 "--eval_episodes", "2",
                 "--video_episodes", "2",
+                "--frame_stack", "3",
+                "--p_aug", "0.5",
                 "--agent", "agents/csf.py",
                 "--agent.batch_size", "256",
                 "--agent.logsumexp_coef", "1.0",

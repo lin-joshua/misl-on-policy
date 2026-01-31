@@ -37,6 +37,7 @@ def add_to(dict_of_lists, single_dict):
 def evaluate(
     agent,
     env,
+    render_env,
     config=None,
     num_eval_episodes=50,
     num_video_episodes=0,
@@ -48,6 +49,7 @@ def evaluate(
     Args:
         agent: Agent.
         env: Environment.
+        render_env: Environment for rendering image.
         config: Configuration dictionary.
         num_eval_episodes: Number of episodes to evaluate the agent.
         num_video_episodes: Number of episodes to render. These episodes are not included in the statistics.
@@ -58,7 +60,7 @@ def evaluate(
         A tuple containing the statistics, trajectories, and rendered videos.
     """
     actor_fn = supply_rng(agent.sample_actions, rng=jax.random.PRNGKey(np.random.randint(0, 2**32)))
-    if config['agent_name'] in ['csf']:
+    if config['agent_name'] in ['csf', 'metra']:
         sample_latent_fn = supply_rng(agent.sample_latents, rng=jax.random.PRNGKey(np.random.randint(0, 2**32)))
     else:
         sample_latent_fn = None
@@ -92,7 +94,8 @@ def evaluate(
             step += 1
 
             if should_render and (step % video_frame_skip == 0 or done):
-                frame = env.render().copy()
+                render_env.set_state(info['qpos'], info['qvel'])
+                frame = render_env.render().copy()
                 render.append(frame)
 
             transition = dict(
