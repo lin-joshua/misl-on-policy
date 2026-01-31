@@ -30,7 +30,8 @@ flags.DEFINE_integer('enable_wandb', 1, 'Whether to use wandb.')
 flags.DEFINE_string('wandb_run_group', 'MISL', 'Run group.')
 flags.DEFINE_string('wandb_mode', 'offline', 'Wandb mode.')
 flags.DEFINE_integer('seed', 0, 'Random seed.')
-flags.DEFINE_string('env_name', 'online-ant-xy-v0', 'Environment name.')
+flags.DEFINE_string('env_name', 'online-ant-xy-v0', 
+                    'Environment name. (online-ant-xy-v0, cube-single, visual-cube-single, etc.)')
 flags.DEFINE_string('save_dir', 'exp/', 'Save directory.')
 flags.DEFINE_string('restore_path', None, 'Restore path.')
 flags.DEFINE_integer('restore_epoch', None, 'Restore epoch.')
@@ -80,10 +81,17 @@ def main(_):
     # Set up environments and replay buffer.
     env = make_online_env(
         FLAGS.env_name,
+        frame_stack=FLAGS.frame_stack,
         coord_rounding_decimals=FLAGS.coord_rounding_decimals
     )
     eval_env = make_online_env(
         FLAGS.env_name,
+        frame_stack=FLAGS.frame_stack,
+        coord_rounding_decimals=FLAGS.coord_rounding_decimals
+    )
+    render_env = make_online_env(
+        FLAGS.env_name,
+        height=200, width=200,
         coord_rounding_decimals=FLAGS.coord_rounding_decimals
     )
 
@@ -101,9 +109,6 @@ def main(_):
 
     replay_buffer = ReplayBuffer.create(example_transition, size=FLAGS.buffer_size)
     replay_buffer.p_aug = FLAGS.p_aug
-    replay_buffer.frame_stack = FLAGS.frame_stack
-    if config['agent_name'] == 'rebrac':
-        replay_buffer.return_next_actions = True
 
     # Create agent.
     example_transition = jax.tree_util.tree_map(lambda x: np.asarray(x)[None], example_transition)
@@ -195,6 +200,7 @@ def main(_):
             eval_info, trajs, renders = evaluate(
                 agent=agent,
                 env=eval_env,
+                render_env=render_env,
                 config=config,
                 num_eval_episodes=FLAGS.eval_episodes,
                 num_video_episodes=FLAGS.video_episodes,
