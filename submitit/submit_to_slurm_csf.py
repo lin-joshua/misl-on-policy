@@ -52,7 +52,7 @@ def main():
                             for sf_layer_norm in [True]:
                                 for actor_layer_norm in [True]:
                                     for normalize_repr in [False, True]:
-                                        for latent_dim in [2, 64, 512]:
+                                        for latent_dim in [16, 64, 512]:
                                             for logsumexp_coef in [0.3, 3.0, 1.0]:
                                                 for backup_entropy in [False, True]:
                                                     for normalize_q_loss in [False]:
