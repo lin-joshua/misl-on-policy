@@ -40,23 +40,23 @@ def main():
         slurm_mem="16G",
         slurm_gpus_per_node=1,
         slurm_stderr_to_stdout=True,
-        slurm_array_parallelism=30,
+        slurm_array_parallelism=20,
     )
 
     with executor.batch():  # job array
-        for env_name in ["cube-single-v0"]:
+        for env_name in ["cube-single-v0", "online-ant-v0"]:
             for train_steps in [1_000_000]:
                 for coord_rounding_decimals in [2]:
                     for discount in [0.99]:
-                        for repr_layer_norm in [True]:
-                            for sf_layer_norm in [True]:
-                                for actor_layer_norm in [True]:
+                        for repr_layer_norm in [False]:
+                            for sf_layer_norm in [False]:
+                                for actor_layer_norm in [False]:
                                     for normalize_repr in [False, True]:
-                                        for latent_dim in [2, 64, 512]:
-                                            for logsumexp_coef in [0.3, 3.0, 1.0]:
+                                        for latent_dim in [3, 16, 512]:
+                                            for logsumexp_coef in [1.0, 3.0]:
                                                 for backup_entropy in [False, True]:
                                                     for normalize_q_loss in [False]:
-                                                        for seed in [10, 20]:
+                                                        for seed in [10, 20, 30]:
                                                             exp_name = f"{datetime.today().strftime('%Y%m%d')}_csf_{env_name}_train_steps={train_steps}_coord_dec={coord_rounding_decimals}_discount={discount}_repr_ln={repr_layer_norm}_sf_ln={sf_layer_norm}_actor_ln={actor_layer_norm}_norm_repr={normalize_repr}_latent_dim={latent_dim}_logsumexp_coef={logsumexp_coef}_backup_entropy={backup_entropy}_norm_q={normalize_q_loss}"
                                                             log_dir = os.path.expanduser(
                                                                 f"{log_root_dir}/exp_logs/misl_logs/csf/{exp_name}/{seed}")
