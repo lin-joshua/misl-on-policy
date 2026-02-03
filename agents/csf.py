@@ -13,7 +13,7 @@ from utils.networks import GCActor, GCValue, Value, LogParam
 
 
 class CSFAgent(flax.struct.PyTreeNode):
-    """Contrastive successor features (CSF) agent."""
+    """Contrastive Successor Features (CSF) agent."""
 
     rng: Any
     network: Any

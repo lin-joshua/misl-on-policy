@@ -73,6 +73,7 @@ def evaluate(
         should_render = i >= num_eval_episodes
 
         observation, info = env.reset()
+        render_env.reset()
         done = False
         step = 0
         if config['agent_name'] in ['csf', 'metra']:
@@ -94,7 +95,8 @@ def evaluate(
             step += 1
 
             if should_render and (step % video_frame_skip == 0 or done):
-                render_env.set_state(info['qpos'], info['qvel'])
+                if 'qpos' in info and 'qvel' in info:
+                    render_env.set_state(info['qpos'], info['qvel'])
                 frame = render_env.render().copy()
                 render.append(frame)
 
