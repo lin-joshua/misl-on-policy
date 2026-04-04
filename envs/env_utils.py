@@ -53,9 +53,10 @@ class EpisodeMonitor(gymnasium.Wrapper):
             info['episode']['duration'] = time.time() - self.start_time
             info['episode']['state_coverage'] = len(unique_coords)
 
-            if hasattr(self.unwrapped, 'get_normalized_score'):
+            normalized_score_fn = getattr(self.env, 'get_normalized_score', None)
+            if callable(normalized_score_fn):
                 info['episode']['normalized_return'] = (
-                    self.unwrapped.get_normalized_score(info['episode']['return']) * 100.0
+                    normalized_score_fn(info['episode']['return']) * 100.0
                 )
 
         return observation, reward, terminated, truncated, info
@@ -117,21 +118,20 @@ def make_env_and_datasets(env_name, frame_stack=None, action_clip_eps=1e-5):
         train_dataset = Dataset.create(**train_dataset)
         val_dataset = Dataset.create(**val_dataset)
     elif 'antmaze' in env_name and ('diverse' in env_name or 'play' in env_name or 'umaze' in env_name):
-        # D4RL AntMaze.
-        from envs import d4rl_utils
+        # Minari-backed D4RL AntMaze.
+        from envs import minari_utils
 
-        env = d4rl_utils.make_env(env_name)
-        eval_env = d4rl_utils.make_env(env_name)
-        dataset = d4rl_utils.get_dataset(env, env_name)
+        env = minari_utils.make_env(env_name)
+        eval_env = minari_utils.make_env(env_name, eval_env=True)
+        dataset = minari_utils.get_dataset(env_name)
         train_dataset, val_dataset = dataset, None
     elif 'pen' in env_name or 'hammer' in env_name or 'relocate' in env_name or 'door' in env_name:
-        # D4RL Adroit.
-        import d4rl.hand_manipulation_suite  # noqa
-        from envs import d4rl_utils
+        # Minari-backed D4RL Adroit.
+        from envs import minari_utils
 
-        env = d4rl_utils.make_env(env_name)
-        eval_env = d4rl_utils.make_env(env_name)
-        dataset = d4rl_utils.get_dataset(env, env_name)
+        env = minari_utils.make_env(env_name)
+        eval_env = minari_utils.make_env(env_name, eval_env=True)
+        dataset = minari_utils.get_dataset(env_name)
         train_dataset, val_dataset = dataset, None
     else:
         raise ValueError(f'Unsupported environment: {env_name}')

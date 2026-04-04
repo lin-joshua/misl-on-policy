@@ -70,30 +70,26 @@ def main():
                                                             cmds = f"""
                                                                 unset PYTHONPATH;
                                                                 source $HOME/.zshrc;
-                                                                conda activate ogbench;
-                                                                which python;
-                                                                echo $CONDA_PREFIX;
+                                                                export PROJECT_DIR=$PWD;
+                                                                which uv;
+                                                                uv run python -c 'import sys; print(sys.executable)';
                 
                                                                 echo job_id: $SLURM_ARRAY_JOB_ID;
                                                                 echo task_id: $SLURM_ARRAY_TASK_ID;
                                                                 squeue -j $SLURM_JOB_ID -o "%.18i %.9P %.8j %.8u %.2t %.6D %.5C %.11m %.11l %.12N";
                                                                 echo seed: {seed};
                 
-                                                                export PROJECT_DIR=$PWD;
-                                                                export PYTHONPATH=$HOME/research/misl-in-jax;
-                                                                export PATH="$PATH":"$CONDA_PREFIX"/bin;
+                                                                export PYTHONPATH="$PROJECT_DIR";
                                                                 export CUDA_VISIBLE_DEVICES=0;
                                                                 export MUJOCO_GL=egl;
                                                                 export PYOPENGL_PLATFORM=egl;
                                                                 export EGL_DEVICE_ID=0;
                                                                 source $HOME/env_vars.sh;
-                                                                export D4RL_SUPPRESS_IMPORT_ERROR=1;
-                                                                export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$HOME/.mujoco/mujoco210/bin:/usr/lib/nvidia;
                                                                 export XLA_FLAGS=--xla_gpu_triton_gemm_any=true;
                 
                                                                 rm -rf {log_dir};
                                                                 mkdir -p {log_dir};
-                                                                python $PROJECT_DIR/main_online.py \
+                                                                uv run python $PROJECT_DIR/main_online.py \
                                                                     --enable_wandb=1 \
                                                                     --wandb_mode=offline \
                                                                     --env_name={env_name} \
