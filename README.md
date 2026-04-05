@@ -148,6 +148,33 @@ uv run python main_benchmark.py \
 
 After the array finishes, collect outputs and redraw plots with `--plot_only`.
 
+Use the provided SLURM array script for the default Princeton cluster setup:
+
+```bash
+sbatch scripts/pretrain/slurm_default_benchmark_array.sh
+```
+
+The script at [`scripts/pretrain/slurm_default_benchmark_array.sh`](/Users/joshualin/Projects/misl-in-jax/scripts/pretrain/slurm_default_benchmark_array.sh):
+
+- uses one array task per `(env, agent, seed)` run, which is a better fit than one large multi-GPU job because the 36 runs are independent and each run uses one GPU
+- submits `#SBATCH --array=0-35%8`, so at most eight runs are active at once
+- writes benchmark outputs under `results/benchmark_default_slurm_<array_job_id>/`
+- writes scheduler logs under `logs/slurm/`
+- prints the exact `--plot_only` collect command in task `0`'s SLURM log
+
+`#SBATCH --cpus-per-task`, `#SBATCH --gres=gpu:1`, and `#SBATCH --time` apply to each array task, not to the array as a whole.
+
+The checked-in script is cluster-specific and currently assumes:
+
+- account: `eladgroup`
+- partition: `pli`
+- `4` CPUs per task
+- `1` GPU per task
+- wall time: `24:00:00`
+- working directory: `/scratch/gpfs/EHAZAN/jl5824/misl-in-jax`
+
+Adjust those `#SBATCH` lines before submission if your cluster or allocation differs.
+
 ## CLI
 
 Public flags:
