@@ -43,6 +43,7 @@ def evaluate(
     num_video_episodes=0,
     video_frame_skip=3,
     eval_temperature=0,
+    obs_normalizer=None,
 ):
     """Evaluate the agent in the environment.
 
@@ -73,6 +74,10 @@ def evaluate(
         should_render = i >= num_eval_episodes
 
         observation, info = env.reset()
+        if obs_normalizer is not None:
+            observation_policy = obs_normalizer.normalize(observation)
+        else:
+            observation_policy = observation
         render_env.reset()
         done = False
         step = 0
@@ -84,7 +89,7 @@ def evaluate(
         render = []
         while not done:
             if config['agent_name'] in ['csf', 'metra']:
-                action = actor_fn(observations=observation, latents=latent, temperature=eval_temperature)
+                action = actor_fn(observations=observation_policy, latents=latent, temperature=eval_temperature)
             else:
                 action = actor_fn(observations=observation, temperature=eval_temperature)
             action = np.array(action)
@@ -93,6 +98,10 @@ def evaluate(
             next_observation, reward, terminated, truncated, info = env.step(action)
             done = terminated or truncated
             step += 1
+            if obs_normalizer is not None:
+                next_observation_policy = obs_normalizer.normalize(next_observation)
+            else:
+                next_observation_policy = next_observation
 
             if should_render and (step % video_frame_skip == 0 or done):
                 if 'qpos' in info and 'qvel' in info:
@@ -112,6 +121,7 @@ def evaluate(
             )
             add_to(traj, transition)
             observation = next_observation
+            observation_policy = next_observation_policy
         if i < num_eval_episodes:
             add_to(stats, flatten(info))
             trajs.append(traj)

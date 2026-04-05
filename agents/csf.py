@@ -10,6 +10,7 @@ import optax
 from utils.encoders import GCEncoder, encoder_modules
 from utils.flax_utils import ModuleDict, TrainState, nonpytree_field
 from utils.networks import GCActor, GCValue, Value, LogParam
+import flax.linen as nn
 
 
 class CSFAgent(flax.struct.PyTreeNode):
@@ -242,6 +243,11 @@ class CSFAgent(flax.struct.PyTreeNode):
             example_batch: Example batch.
             config: Configuration dictionary.
         """
+        activation_map = dict(
+            relu=nn.relu,
+            tanh=nn.tanh,
+            gelu=nn.gelu,
+        )
         rng = jax.random.PRNGKey(seed)
         rng, init_rng = jax.random.split(rng, 2)
 
@@ -268,6 +274,7 @@ class CSFAgent(flax.struct.PyTreeNode):
             layer_norm=config['repr_layer_norm'],
             num_ensembles=1,
             encoder=encoders.get('repr'),
+            activations=activation_map[config['repr_activation']],
         )
 
         # successor features
@@ -277,6 +284,7 @@ class CSFAgent(flax.struct.PyTreeNode):
             layer_norm=config['sf_layer_norm'],
             num_ensembles=2,
             gc_encoder=encoders.get('sf'),
+            activations=activation_map[config['sf_activation']],
         )
 
         # actor
@@ -289,6 +297,7 @@ class CSFAgent(flax.struct.PyTreeNode):
             const_std=False,
             final_fc_init_scale=config['actor_fc_scale'],
             gc_encoder=encoders.get('actor'),
+            activations=activation_map[config['actor_activation']],
         )
 
         # entropy coefficient
@@ -343,6 +352,9 @@ def get_config():
             backup_entropy=False,  # Whether to back up entropy in the critic loss.
             normalize_q_loss=False,  # Whether to normalize the Q loss.
             encoder=ml_collections.config_dict.placeholder(str),  # visual encoder name (None, 'impala_small', etc.)
+            repr_activation='relu',
+            sf_activation='relu',
+            actor_activation='tanh',
         )
     )
     return config

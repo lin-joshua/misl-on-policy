@@ -69,6 +69,8 @@ def setup_wandb(
     group=None,
     name=None,
     mode='online',
+    run_id=None,
+    resume=None,
 ):
     """Set up Weights & Biases for logging."""
     tags = [group] if group is not None else None
@@ -88,6 +90,10 @@ def setup_wandb(
         mode=mode,
         save_code=True,
     )
+    if run_id:
+        init_kwargs['id'] = run_id
+    if resume:
+        init_kwargs['resume'] = resume
 
     run = wandb.init(**init_kwargs)
 

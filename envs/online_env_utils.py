@@ -35,7 +35,7 @@ class CoverageWrapper(gymnasium.Wrapper):
         return ob, reward, terminated, truncated, info
 
 
-def make_online_env(env_name, frame_stack=None, coord_rounding_decimals=0, height=None, width=None):
+def make_online_env(env_name, frame_stack=None, coord_rounding_decimals=0, height=None, width=None, max_episode_steps=None):
     """Make online environment.
 
     Args:
@@ -82,6 +82,8 @@ def make_online_env(env_name, frame_stack=None, coord_rounding_decimals=0, heigh
     else:
         raise NotImplementedError
 
+    if max_episode_steps is not None:
+        env = gymnasium.wrappers.TimeLimit(env, max_episode_steps=max_episode_steps)
     env = EpisodeMonitor(env, coord_rounding_decimals=coord_rounding_decimals)
     
     if frame_stack is not None:
