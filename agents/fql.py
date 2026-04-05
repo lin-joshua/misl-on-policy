@@ -15,6 +15,9 @@ from utils.networks import ActorVectorField, Value
 class FQLAgent(flax.struct.PyTreeNode):
     """Flow Q-learning (FQL) agent."""
 
+    uses_latents = False
+    needs_next_actions = False
+
     rng: Any
     network: Any
     config: Any = nonpytree_field()
@@ -136,10 +139,12 @@ class FQLAgent(flax.struct.PyTreeNode):
     def sample_actions(
         self,
         observations,
+        latents=None,
         seed=None,
         temperature=1.0,
     ):
         """Sample actions from the one-step policy."""
+        del latents, temperature
         action_seed, noise_seed = jax.random.split(seed)
         noises = jax.random.normal(
             action_seed,
@@ -174,21 +179,21 @@ class FQLAgent(flax.struct.PyTreeNode):
     def create(
         cls,
         seed,
-        ex_observations,
-        ex_actions,
+        example_batch,
         config,
     ):
         """Create a new agent.
 
         Args:
             seed: Random seed.
-            ex_observations: Example batch of observations.
-            ex_actions: Example batch of actions.
+            example_batch: Example batch.
             config: Configuration dictionary.
         """
         rng = jax.random.PRNGKey(seed)
         rng, init_rng = jax.random.split(rng, 2)
 
+        ex_observations = example_batch['observations']
+        ex_actions = example_batch['actions']
         ex_times = ex_actions[..., :1]
         ob_dims = ex_observations.shape[1:]
         action_dim = ex_actions.shape[-1]

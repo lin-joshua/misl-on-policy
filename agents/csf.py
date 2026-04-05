@@ -15,6 +15,9 @@ from utils.networks import GCActor, GCValue, Value, LogParam
 class CSFAgent(flax.struct.PyTreeNode):
     """Contrastive Successor Features (CSF) agent."""
 
+    uses_latents = True
+    needs_next_actions = False
+
     rng: Any
     network: Any
     config: Any = nonpytree_field()

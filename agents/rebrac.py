@@ -19,6 +19,9 @@ class ReBRACAgent(flax.struct.PyTreeNode):
     ReBRAC is a variant of TD3+BC with layer normalization and separate actor and critic penalization.
     """
 
+    uses_latents = False
+    needs_next_actions = True
+
     rng: Any
     network: Any
     config: Any = nonpytree_field()
@@ -118,9 +121,9 @@ class ReBRACAgent(flax.struct.PyTreeNode):
         )
         network.params[f'modules_target_{module_name}'] = new_target_params
 
-    @partial(jax.jit, static_argnames=('full_update',))
-    def update(self, batch, full_update=True):
+    def update(self, batch):
         """Update the agent and return a new agent with information dictionary."""
+        full_update = (self.network.step % self.config['actor_freq']) == 0
         new_rng, rng = jax.random.split(self.rng)
 
         def loss_fn(grad_params):
@@ -138,10 +141,12 @@ class ReBRACAgent(flax.struct.PyTreeNode):
     def sample_actions(
         self,
         observations,
+        latents=None,
         seed=None,
         temperature=1.0,
     ):
         """Sample actions from the actor."""
+        del latents
         dist = self.network.select('actor')(observations, temperature=temperature)
         actions = dist.mode()
         noise = jnp.clip(
@@ -156,21 +161,21 @@ class ReBRACAgent(flax.struct.PyTreeNode):
     def create(
         cls,
         seed,
-        ex_observations,
-        ex_actions,
+        example_batch,
         config,
     ):
         """Create a new agent.
 
         Args:
             seed: Random seed.
-            ex_observations: Example batch of observations.
-            ex_actions: Example batch of actions.
+            example_batch: Example batch.
             config: Configuration dictionary.
         """
         rng = jax.random.PRNGKey(seed)
         rng, init_rng = jax.random.split(rng, 2)
 
+        ex_observations = example_batch['observations']
+        ex_actions = example_batch['actions']
         action_dim = ex_actions.shape[-1]
 
         # Define encoders.

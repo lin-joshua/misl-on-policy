@@ -203,13 +203,17 @@ def get_latent_colors(latents, color_range=4):
 def get_coverage_fig(trajs):
     traj_infos = defaultdict(list)
     for traj in trajs:
-        traj_infos['latents'].append(traj['latent'][0])
+        first_latent = traj['latent'][0] if len(traj['latent']) > 0 else None
+        traj_infos['latents'].append(first_latent)
         traj_infos['coords'].append(traj['coord'])
 
-    for k, v in traj_infos.items():
-        traj_infos[k] = np.asarray(v)
-
-    latent_colors = get_latent_colors(traj_infos['latents'])
+    traj_infos['coords'] = np.asarray(traj_infos['coords'])
+    has_latents = all(latent is not None for latent in traj_infos['latents'])
+    if has_latents:
+        traj_infos['latents'] = np.asarray(traj_infos['latents'])
+        latent_colors = get_latent_colors(traj_infos['latents'])
+    else:
+        latent_colors = np.tile(np.array([[0.25, 0.25, 0.25, 0.8]]), (len(trajs), 1))
 
     traj_coords = traj_infos['coords']
     coord_dim = traj_coords.shape[-1]

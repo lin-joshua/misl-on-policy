@@ -17,6 +17,9 @@ class SACAgent(flax.struct.PyTreeNode):
     This agent can also be used for reinforcement learning with prior data (RLPD).
     """
 
+    uses_latents = False
+    needs_next_actions = False
+
     rng: Any
     network: Any
     config: Any = nonpytree_field()
@@ -128,10 +131,12 @@ class SACAgent(flax.struct.PyTreeNode):
     def sample_actions(
         self,
         observations,
+        latents=None,
         seed=None,
         temperature=1.0,
     ):
         """Sample actions from the actor."""
+        del latents
         dist = self.network.select('actor')(observations, temperature=temperature)
         actions = dist.sample(seed=seed)
         actions = jnp.clip(actions, -1, 1)
@@ -141,21 +146,21 @@ class SACAgent(flax.struct.PyTreeNode):
     def create(
         cls,
         seed,
-        ex_observations,
-        ex_actions,
+        example_batch,
         config,
     ):
         """Create a new agent.
 
         Args:
             seed: Random seed.
-            ex_observations: Example batch of observations.
-            ex_actions: Example batch of actions.
+            example_batch: Example batch.
             config: Configuration dictionary.
         """
         rng = jax.random.PRNGKey(seed)
         rng, init_rng = jax.random.split(rng, 2)
 
+        ex_observations = example_batch['observations']
+        ex_actions = example_batch['actions']
         action_dim = ex_actions.shape[-1]
 
         if config['target_entropy'] is None:

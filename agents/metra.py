@@ -15,6 +15,9 @@ from utils.networks import GCActor, GCValue, Value, LogParam
 class METRAAgent(flax.struct.PyTreeNode):
     """Metric-Aware Abstraction (METRA) agent."""
 
+    uses_latents = True
+    needs_next_actions = False
+
     rng: Any
     network: Any
     config: Any = nonpytree_field()
@@ -67,7 +70,7 @@ class METRAAgent(flax.struct.PyTreeNode):
             state_reprs = state_reprs / jnp.linalg.norm(state_reprs) * jnp.sqrt(self.config['latent_dim'])
             next_state_reprs = next_state_reprs / jnp.linalg.norm(next_state_reprs) * jnp.sqrt(self.config['latent_dim'])
 
-        next_sf = self.network.select('target_sf')(
+        next_sf = self.network.select('target_critic')(
             next_observations, latents, next_actions, goal_encoded=True)
 
         next_qs = jnp.einsum('ijk,jk->ij', next_sf, latents)
@@ -86,7 +89,7 @@ class METRAAgent(flax.struct.PyTreeNode):
                 target_sf - self.config['discount'] * (masks * next_log_probs * self.network.select('alpha')())[..., None] * latents
             )
 
-        sf = self.network.select('sf')(
+        sf = self.network.select('critic')(
             observations, latents, actions,
             goal_encoded=True, params=grad_params,
         )
@@ -115,7 +118,7 @@ class METRAAgent(flax.struct.PyTreeNode):
         actions = jnp.clip(actions, -1, 1)
 
         # Actor loss.
-        sfs = self.network.select('sf')(observations, latents, actions, goal_encoded=True)
+        sfs = self.network.select('critic')(observations, latents, actions, goal_encoded=True)
         qs = jnp.einsum('ijk,jk->ij', sfs, latents)
         if self.config['q_agg'] == 'min':
             q = qs.min(axis=0)

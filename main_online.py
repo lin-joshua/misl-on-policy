@@ -77,6 +77,7 @@ def main(_):
         json.dump(flag_dict, f)
 
     config = FLAGS.agent
+    agent_class = agents[config['agent_name']]
 
     # Set up environments and replay buffer.
     env = make_online_env(
@@ -102,20 +103,18 @@ def main(_):
         masks=1.0,
         next_observations=env.observation_space.sample(),
     )
-    if config['agent_name'] in ['csf']:
-        example_transition.update(
-            dict(latents=np.zeros(config['latent_dim']))
-        )
+    if agent_class.uses_latents:
+        example_transition['latents'] = np.zeros(config['latent_dim'], dtype=np.float32)
 
     replay_buffer = ReplayBuffer.create(example_transition, size=FLAGS.buffer_size)
     replay_buffer.p_aug = FLAGS.p_aug
+    replay_buffer.return_next_actions = agent_class.needs_next_actions
 
     # Create agent.
-    example_transition = jax.tree_util.tree_map(lambda x: np.asarray(x)[None], example_transition)
-    agent_class = agents[config['agent_name']]
+    example_batch = jax.tree_util.tree_map(lambda x: np.asarray(x)[None], example_transition)
     agent = agent_class.create(
         FLAGS.seed,
-        example_transition,
+        example_batch,
         config,
     )
 
@@ -133,46 +132,43 @@ def main(_):
     expl_rng = jax.random.PRNGKey(FLAGS.seed)
     update_info = None
 
-    ob, _ = env.reset()
-    if config['agent_name'] in ['csf']:
+    def sample_episode_latent():
+        nonlocal expl_rng
+        if not agent.uses_latents:
+            return None
         expl_rng, latent_rng = jax.random.split(expl_rng)
         latent = agent.sample_latents(1, seed=latent_rng).squeeze(0)
-        latent = np.array(latent)
-    else:
-        latent = None
+        return np.array(latent)
+
+    ob, _ = env.reset()
+    latent = sample_episode_latent()
     for i in tqdm.tqdm(range(1, FLAGS.train_steps + 1), smoothing=0.1, dynamic_ncols=True):
         # Sample transition.
         if i < FLAGS.seed_steps:
             action = env.action_space.sample()
         else:
             expl_rng, action_rng = jax.random.split(expl_rng)
-            if config['agent_name'] in ['csf']:
-                action = agent.sample_actions(observations=ob, latents=latent, seed=action_rng)
-            else:
-                action = agent.sample_actions(observations=ob, seed=action_rng)
+            action = agent.sample_actions(observations=ob, latents=latent, seed=action_rng)
 
         action = np.array(action)
         next_ob, reward, terminated, truncated, info = env.step(action)
 
-        replay_buffer.add_transition(
-            dict(
-                observations=ob,
-                actions=action,
-                rewards=reward,
-                masks=float(not terminated),
-                next_observations=next_ob,
-                latents=latent,
-            )
+        transition = dict(
+            observations=ob,
+            actions=action,
+            rewards=reward,
+            masks=float(not terminated),
+            next_observations=next_ob,
         )
+        if agent.uses_latents:
+            transition['latents'] = latent
+        replay_buffer.add_transition(transition)
         ob = next_ob
 
         if terminated or truncated:
             expl_metrics = {f'exploration/{k}': np.mean(v) for k, v in flatten(info).items()}
             ob, _ = env.reset()
-            if config['agent_name'] in ['csf', 'metra']:
-                expl_rng, latent_rng = jax.random.split(expl_rng)
-                latent = agent.sample_latents(1, seed=latent_rng).squeeze(0)
-                latent = np.array(latent)
+            latent = sample_episode_latent()
 
         if replay_buffer.size < FLAGS.seed_steps:
             continue
