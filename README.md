@@ -68,6 +68,29 @@ uv run python main_benchmark.py \
   --seeds=0,1,2
 ```
 
+Run benchmark jobs in parallel on one host:
+
+```bash
+uv run python main_benchmark.py \
+  --launcher=local \
+  --max_concurrent_runs=2 \
+  --agents=csf,metra \
+  --envs=ant,half_cheetah \
+  --seeds=0,1
+```
+
+Pin local workers to specific GPUs:
+
+```bash
+uv run python main_benchmark.py \
+  --launcher=local \
+  --max_concurrent_runs=4 \
+  --devices=0,1 \
+  --agents=csf,metra \
+  --envs=ant,half_cheetah \
+  --seeds=0,1
+```
+
 Use an environment suite:
 
 ```bash
@@ -97,6 +120,8 @@ uv run python main_benchmark.py \
   --save_dir=results/benchmark_YYYYMMDD_HHMMSS
 ```
 
+`--plot_only` reads the saved benchmark manifest and job matrix, writes partial aggregate CSVs and plots for completed runs, and exits non-zero if any expected runs are missing, empty, or incomplete.
+
 Resume an existing benchmark directory without rerunning completed jobs:
 
 ```bash
@@ -104,6 +129,24 @@ uv run python main_benchmark.py \
   --save_dir=results/benchmark_YYYYMMDD_HHMMSS \
   --skip_existing
 ```
+
+Submit a SLURM job array:
+
+```bash
+uv run python main_benchmark.py \
+  --launcher=slurm \
+  --submit_only \
+  --max_concurrent_runs=8 \
+  --slurm_partition=gpu \
+  --slurm_time=04:00:00 \
+  --slurm_cpus_per_task=4 \
+  --slurm_gpus_per_task=1 \
+  --agents=csf,metra \
+  --envs=ant,half_cheetah \
+  --seeds=0,1,2
+```
+
+After the array finishes, collect outputs and redraw plots with `--plot_only`.
 
 ## CLI
 
@@ -120,6 +163,16 @@ Public flags:
 - `--save_dir`
 - `--skip_existing`
 - `--plot_only`
+- `--launcher`
+- `--max_concurrent_runs`
+- `--devices`
+- `--submit_only`
+- `--slurm_partition`
+- `--slurm_time`
+- `--slurm_cpus_per_task`
+- `--slurm_gpus_per_task`
+- `--slurm_account`
+- `--slurm_mem`
 
 `--envs` overrides `--suite`.
 
@@ -176,14 +229,25 @@ RoboBin also gets a success-rate subplot.
 Each benchmark directory contains:
 
 - `manifest.json`
+- `job_matrix.json`
+- `launcher_state.json`
 - `runs/<env>/<agent>/seed_<seed>/run_config.json`
 - `runs/<env>/<agent>/seed_<seed>/agent_config.json`
 - `runs/<env>/<agent>/seed_<seed>/train.csv`
 - `runs/<env>/<agent>/seed_<seed>/eval.csv`
+- `runs/<env>/<agent>/seed_<seed>/launcher.stdout.log`
+- `runs/<env>/<agent>/seed_<seed>/launcher.stderr.log`
 - `aggregate/coverage_curves.csv`
 - `aggregate/final_metrics.csv`
 - `plots/<env>__coverage.png`
 - `plots/benchmark_grid.png`
+
+SLURM submissions additionally materialize:
+
+- `slurm_array_jobs.json`
+- `slurm_array_runner.py`
+- `slurm_logs/slurm-<job>_<task>.out`
+- `slurm_logs/slurm-<job>_<task>.err`
 
 `coverage_curves.csv` stores the mean and standard deviation over seeds at each logged evaluation step.
 
