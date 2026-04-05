@@ -12,15 +12,15 @@
 #SBATCH --account=eladgroup
 #SBATCH --partition=pli
 #SBATCH --chdir=/scratch/gpfs/EHAZAN/jl5824/misl-in-jax
-#SBATCH --output=logs/slurm/default_benchmark_%A_%a.out
-#SBATCH --error=logs/slurm/default_benchmark_%A_%a.err
+#SBATCH --output=results/slurm_logs/defaults_%j.out
+#SBATCH --error=results/slurm_logs/defaults_%j.err
 #SBATCH --mail-user=jl5824@princeton.edu
 #SBATCH --mail-type=BEGIN,END,FAIL
 #SBATCH --array=0-35%8
 
 set -euo pipefail
 
-REPO_DIR="$(pwd)"
+REPO_DIR="/scratch/gpfs/EHAZAN/jl5824/misl-in-jax"
 ARRAY_THROTTLE=8
 
 AGENTS=(csf metra)
@@ -47,7 +47,7 @@ if (( TASK_ID < 0 || TASK_ID >= TOTAL_RUNS )); then
   exit 1
 fi
 
-BENCHMARK_DIR="${REPO_DIR}/results/benchmark_default_slurm_${SLURM_ARRAY_JOB_ID}"
+BENCHMARK_DIR="${REPO_DIR}/results/experiments/defaults_${SLURM_ARRAY_JOB_ID}"
 mkdir -p "${BENCHMARK_DIR}"
 
 if [[ "${TASK_ID}" == "0" ]]; then
