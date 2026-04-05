@@ -104,6 +104,8 @@ def evaluate(
                 action=action,
                 reward=reward,
                 coord=info.get('coverage_coords', np.zeros(2)),
+                coordinates=info.get('coordinates'),
+                next_coordinates=info.get('next_coordinates'),
                 done=done,
                 info=info,
             )

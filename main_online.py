@@ -20,9 +20,10 @@ from utils.flax_utils import restore_agent, save_agent
 from utils.log_utils import (
     CsvLogger, 
     get_exp_name, get_flag_dict, 
-    get_wandb_video, get_coverage_fig, 
+    get_wandb_video,
     setup_wandb
 )
+from utils.pretraining_metrics import compute_pretraining_metrics, get_pretraining_coverage_fig
 
 FLAGS = flags.FLAGS
 
@@ -83,17 +84,20 @@ def main(_):
     env = make_online_env(
         FLAGS.env_name,
         frame_stack=FLAGS.frame_stack,
-        coord_rounding_decimals=FLAGS.coord_rounding_decimals
+        coord_rounding_decimals=FLAGS.coord_rounding_decimals,
+        seed=FLAGS.seed,
     )
     eval_env = make_online_env(
         FLAGS.env_name,
         frame_stack=FLAGS.frame_stack,
-        coord_rounding_decimals=FLAGS.coord_rounding_decimals
+        coord_rounding_decimals=FLAGS.coord_rounding_decimals,
+        seed=FLAGS.seed,
     )
     render_env = make_online_env(
         FLAGS.env_name,
         height=200, width=200,
-        coord_rounding_decimals=FLAGS.coord_rounding_decimals
+        coord_rounding_decimals=FLAGS.coord_rounding_decimals,
+        seed=FLAGS.seed,
     )
 
     example_transition = dict(
@@ -204,13 +208,23 @@ def main(_):
                 eval_temperature=FLAGS.eval_temperature,
             )
             eval_metrics.update({f'evaluation/{k}': v for k, v in eval_info.items()})
+            eval_metrics.update(
+                {
+                    f'evaluation/{k}': v
+                    for k, v in compute_pretraining_metrics(
+                        trajs,
+                        env_name=FLAGS.env_name,
+                        coord_rounding_decimals=FLAGS.coord_rounding_decimals,
+                    ).items()
+                }
+            )
 
             if FLAGS.video_episodes > 0:
                 video = get_wandb_video(renders=renders)
                 eval_metrics['video'] = video
 
             if FLAGS.visualize_coverage:
-                coverage_fig = get_coverage_fig(trajs)
+                coverage_fig = get_pretraining_coverage_fig(trajs, env_name=FLAGS.env_name)
                 eval_metrics['coverage'] = coverage_fig
 
             if FLAGS.enable_wandb:
