@@ -6,7 +6,7 @@ from tqdm import trange
 
 
 def supply_rng(f, rng=jax.random.PRNGKey(0)):
-    """Helper function to split the random number generator key before each call to the function."""
+    """Split the RNG key before every call."""
 
     def wrapped(*args, **kwargs):
         nonlocal rng
@@ -19,83 +19,83 @@ def supply_rng(f, rng=jax.random.PRNGKey(0)):
 def flatten(d, parent_key='', sep='.'):
     """Flatten a dictionary."""
     items = []
-    for k, v in d.items():
-        new_key = parent_key + sep + k if parent_key else k
-        if hasattr(v, 'items'):
-            items.extend(flatten(v, new_key, sep=sep).items())
+    for key, value in d.items():
+        new_key = parent_key + sep + key if parent_key else key
+        if hasattr(value, 'items'):
+            items.extend(flatten(value, new_key, sep=sep).items())
         else:
-            items.append((new_key, v))
+            items.append((new_key, value))
     return dict(items)
+
+
+def flatten_scalars(d):
+    """Return only scalar values from a nested dictionary."""
+    scalars = {}
+    for key, value in flatten(d).items():
+        array = np.asarray(value)
+        if array.ndim == 0:
+            scalars[key] = float(array)
+    return scalars
 
 
 def add_to(dict_of_lists, single_dict):
     """Append values to the corresponding lists in the dictionary."""
-    for k, v in single_dict.items():
-        dict_of_lists[k].append(v)
+    for key, value in single_dict.items():
+        dict_of_lists[key].append(value)
 
 
 def evaluate(
     agent,
     env,
-    render_env,
+    render_env=None,
     config=None,
     num_eval_episodes=50,
     num_video_episodes=0,
     video_frame_skip=3,
     eval_temperature=0,
 ):
-    """Evaluate the agent in the environment.
+    """Evaluate the agent and collect trajectory info histories."""
+    del config
 
-    Args:
-        agent: Agent.
-        env: Environment.
-        render_env: Environment for rendering image.
-        config: Configuration dictionary.
-        num_eval_episodes: Number of episodes to evaluate the agent.
-        num_video_episodes: Number of episodes to render. These episodes are not included in the statistics.
-        video_frame_skip: Number of frames to skip between renders.
-        eval_temperature: Action sampling temperature.
-
-    Returns:
-        A tuple containing the statistics, trajectories, and rendered videos.
-    """
     actor_fn = supply_rng(agent.sample_actions, rng=jax.random.PRNGKey(np.random.randint(0, 2**32)))
     if agent.uses_latents:
         sample_latent_fn = supply_rng(agent.sample_latents, rng=jax.random.PRNGKey(np.random.randint(0, 2**32)))
     else:
         sample_latent_fn = None
+
     trajs = []
     stats = defaultdict(list)
-
     renders = []
-    for i in trange(num_eval_episodes + num_video_episodes):
-        traj = defaultdict(list)
-        should_render = i >= num_eval_episodes
 
-        observation, info = env.reset()
-        render_env.reset()
+    for episode_idx in trange(num_eval_episodes + num_video_episodes):
+        traj = defaultdict(list)
+        should_render = render_env is not None and episode_idx >= num_eval_episodes
+
+        observation, _ = env.reset()
+        if should_render:
+            render_env.reset()
         done = False
         step = 0
+
         if agent.uses_latents:
-            latent = sample_latent_fn(1).squeeze(0)
-            latent = np.array(latent)
+            latent = np.array(sample_latent_fn(1).squeeze(0))
         else:
             latent = None
+
         render = []
         while not done:
             action = actor_fn(observations=observation, latents=latent, temperature=eval_temperature)
-            action = np.array(action)
-            action = np.clip(action, -1, 1)
+            action = np.clip(np.array(action), -1, 1)
 
             next_observation, reward, terminated, truncated, info = env.step(action)
             done = terminated or truncated
             step += 1
 
             if should_render and (step % video_frame_skip == 0 or done):
-                if 'qpos' in info and 'qvel' in info:
+                if 'qpos' in info and 'qvel' in info and hasattr(render_env, 'set_state'):
                     render_env.set_state(info['qpos'], info['qvel'])
-                frame = render_env.render().copy()
-                render.append(frame)
+                frame = render_env.render()
+                render.append(np.array(frame).copy())
 
             transition = dict(
                 observation=observation,
@@ -111,13 +111,12 @@ def evaluate(
             )
             add_to(traj, transition)
             observation = next_observation
-        if i < num_eval_episodes:
-            add_to(stats, flatten(info))
+
+        if episode_idx < num_eval_episodes:
+            add_to(stats, flatten_scalars(info))
             trajs.append(traj)
-        else:
+        elif should_render:
             renders.append(np.array(render))
 
-    for k, v in stats.items():
-        stats[k] = np.mean(v)
-
+    stats = {key: float(np.mean(values)) for key, values in stats.items()}
     return stats, trajs, renders

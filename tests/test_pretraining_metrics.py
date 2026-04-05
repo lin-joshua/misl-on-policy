@@ -28,7 +28,7 @@ class PretrainingMetricsTest(unittest.TestCase):
             ),
         ]
 
-        metrics = compute_pretraining_metrics(trajs, 'legacy-ant-v0')
+        metrics = compute_pretraining_metrics(trajs, 'ant')
         self.assertEqual(metrics['pretraining.num_trajectories'], 2.0)
         self.assertEqual(metrics['pretraining.num_states'], 5.0)
         self.assertEqual(metrics['pretraining.avg_trajectory_length'], 1.5)
@@ -49,7 +49,7 @@ class PretrainingMetricsTest(unittest.TestCase):
             ),
         ]
 
-        metrics = compute_pretraining_metrics(trajs, 'legacy-half-cheetah-v0')
+        metrics = compute_pretraining_metrics(trajs, 'half_cheetah')
         self.assertEqual(metrics['pretraining.num_states'], 5.0)
         self.assertEqual(metrics['pretraining.num_unique_states'], 3.0)
 
@@ -68,7 +68,7 @@ class PretrainingMetricsTest(unittest.TestCase):
             ),
         ]
 
-        metrics = compute_pretraining_metrics(trajs, 'legacy-robobin-image-v0')
+        metrics = compute_pretraining_metrics(trajs, 'robobin')
         self.assertEqual(metrics['pretraining.num_states'], 4.0)
         self.assertEqual(metrics['pretraining.num_unique_states'], 3.0)
         self.assertEqual(metrics['pretraining.success_rate'], 0.5)
@@ -96,7 +96,7 @@ class PretrainingMetricsTest(unittest.TestCase):
             ),
         ]
 
-        metrics = compute_pretraining_metrics(trajs, 'legacy-kitchen-v0')
+        metrics = compute_pretraining_metrics(trajs, 'kitchen')
         self.assertEqual(metrics['pretraining.kitchen.bottom_burner'], 1.0)
         self.assertEqual(metrics['pretraining.kitchen.hinge_cabinet'], 1.0)
         self.assertEqual(metrics['pretraining.kitchen.microwave'], 1.0)
