@@ -6,6 +6,4 @@ dist/
 .DS_Store
 .idea/
 .ruff_cache/
-exp/
-logs/slurm/*.out
-logs/slurm/*.err
+results/
