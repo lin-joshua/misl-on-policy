@@ -1,0 +1,174 @@
+#!/bin/bash
+# One array task per (env, agent, seed) run lets SLURM schedule and retry the
+# jobs independently while keeping each run on a single GPU.
+#SBATCH --job-name=ant-halfcheetah-benchmark
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=1
+#SBATCH --gres=gpu:1
+#SBATCH --constraint=gpu80
+#SBATCH --time=00:30:00
+#SBATCH --account=eladgroup
+#SBATCH --partition=pli
+#SBATCH --chdir=/scratch/gpfs/EHAZAN/jl5824/misl-in-jax
+#SBATCH --output=results/slurm_logs/ant_halfcheetah_%j.out
+#SBATCH --error=results/slurm_logs/ant_halfcheetah_%j.err
+#SBATCH --mail-user=jl5824@princeton.edu
+#SBATCH --mail-type=BEGIN,END,FAIL
+#SBATCH --array=0-11%8
+
+set -euo pipefail
+
+REPO_DIR="/scratch/gpfs/EHAZAN/jl5824/misl-in-jax"
+ARRAY_THROTTLE=8
+
+# Require CUDA-backed JAX rather than silently falling back to CPU.
+export JAX_PLATFORMS=cuda
+# Avoid grabbing most of GPU memory up front; this keeps cuBLAS initialization reliable.
+export XLA_PYTHON_CLIENT_PREALLOCATE=false
+# Use EGL for MuJoCo/DM Control image rendering on headless GPU nodes.
+export MUJOCO_GL=egl
+export PYOPENGL_PLATFORM=egl
+export EGL_DEVICE_ID="${EGL_DEVICE_ID:-0}"
+
+AGENTS=(csf metra)
+ENVS=(ant half_cheetah)
+SEEDS=(0 1 2)
+
+TRAIN_STEPS=1000000
+SEED_STEPS=10000
+EVAL_INTERVAL=100000
+EVAL_EPISODES=48
+
+AGENTS_CSV="csf,metra"
+ENVS_CSV="ant,half_cheetah"
+SEEDS_CSV="0,1,2"
+
+NUM_AGENTS=${#AGENTS[@]}
+NUM_ENVS=${#ENVS[@]}
+NUM_SEEDS=${#SEEDS[@]}
+TOTAL_RUNS=$((NUM_AGENTS * NUM_ENVS * NUM_SEEDS))
+
+TASK_ID="${SLURM_ARRAY_TASK_ID:?Expected SLURM_ARRAY_TASK_ID to be set.}"
+if (( TASK_ID < 0 || TASK_ID >= TOTAL_RUNS )); then
+  echo "Invalid task index ${TASK_ID}; expected 0..$((TOTAL_RUNS - 1))." >&2
+  exit 1
+fi
+
+BENCHMARK_DIR="${REPO_DIR}/results/experiments/ant_halfcheetah_${SLURM_ARRAY_JOB_ID}"
+mkdir -p "${BENCHMARK_DIR}"
+
+echo "Validating JAX GPU backend"
+uv run python scripts/require_jax_gpu.py
+
+if [[ "${TASK_ID}" == "0" ]]; then
+  export BENCHMARK_DIR AGENTS_CSV ENVS_CSV SEEDS_CSV
+  export TRAIN_STEPS SEED_STEPS EVAL_INTERVAL EVAL_EPISODES ARRAY_THROTTLE
+  export SLURM_ARRAY_JOB_ID SLURM_JOB_PARTITION SLURM_CPUS_PER_TASK
+
+  uv run python - <<'PY'
+from __future__ import annotations
+
+from datetime import datetime
+import os
+from pathlib import Path
+
+from benchmark import launchers
+
+benchmark_dir = Path(os.environ['BENCHMARK_DIR'])
+agent_ids = os.environ['AGENTS_CSV'].split(',')
+env_ids = os.environ['ENVS_CSV'].split(',')
+seeds = [int(item) for item in os.environ['SEEDS_CSV'].split(',')]
+
+manifest = {
+    'created_at': datetime.now().isoformat(),
+    'benchmark_dir': str(benchmark_dir),
+    'agents': agent_ids,
+    'envs': env_ids,
+    'seeds': seeds,
+    'suite': 'ant_halfcheetah',
+    'train_steps': int(os.environ['TRAIN_STEPS']),
+    'seed_steps': int(os.environ['SEED_STEPS']),
+    'eval_interval': int(os.environ['EVAL_INTERVAL']),
+    'eval_episodes': int(os.environ['EVAL_EPISODES']),
+}
+launchers.write_manifest(benchmark_dir, manifest)
+jobs = launchers.materialize_jobs(
+    benchmark_dir,
+    env_ids=env_ids,
+    agent_ids=agent_ids,
+    seeds=seeds,
+    train_steps=manifest['train_steps'],
+    seed_steps=manifest['seed_steps'],
+    eval_interval=manifest['eval_interval'],
+    eval_episodes=manifest['eval_episodes'],
+)
+
+job_matrix_path = benchmark_dir / launchers.JOB_MATRIX_NAME
+(benchmark_dir / launchers.SLURM_ARRAY_JOBS_NAME).write_text(job_matrix_path.read_text())
+launchers.write_launcher_state(
+    benchmark_dir,
+    {
+        'launcher': 'slurm',
+        'submitted_at': datetime.now().isoformat(),
+        'job_id': os.environ['SLURM_ARRAY_JOB_ID'],
+        'array_size': len(jobs),
+        'max_concurrent_runs': int(os.environ['ARRAY_THROTTLE']),
+        'array_jobs_path': str(benchmark_dir / launchers.SLURM_ARRAY_JOBS_NAME),
+        'resources': {
+            'partition': os.environ.get('SLURM_JOB_PARTITION'),
+            'cpus_per_task': int(os.environ['SLURM_CPUS_PER_TASK']),
+        },
+    },
+)
+PY
+
+  echo "Benchmark directory: ${BENCHMARK_DIR}"
+  echo "After the array completes, collect results with:"
+  echo "uv run python main_benchmark.py --plot_only --save_dir=${BENCHMARK_DIR}"
+fi
+
+SEED_INDEX=$((TASK_ID % NUM_SEEDS))
+TMP_INDEX=$((TASK_ID / NUM_SEEDS))
+AGENT_INDEX=$((TMP_INDEX % NUM_AGENTS))
+ENV_INDEX=$((TMP_INDEX / NUM_AGENTS))
+
+AGENT_ID="${AGENTS[$AGENT_INDEX]}"
+ENV_ID="${ENVS[$ENV_INDEX]}"
+SEED="${SEEDS[$SEED_INDEX]}"
+
+RUN_DIR="${BENCHMARK_DIR}/runs/${ENV_ID}/${AGENT_ID}/seed_${SEED}"
+mkdir -p "${RUN_DIR}"
+
+export RUN_DIR AGENT_ID ENV_ID SEED TRAIN_STEPS SEED_STEPS EVAL_INTERVAL EVAL_EPISODES
+RUN_CONFIG_PATH="$(
+  uv run python - <<'PY'
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from benchmark.engine import RunConfig
+
+run_dir = Path(os.environ['RUN_DIR'])
+run_config = RunConfig(
+    agent_id=os.environ['AGENT_ID'],
+    env_id=os.environ['ENV_ID'],
+    seed=int(os.environ['SEED']),
+    run_dir=str(run_dir),
+    train_steps=int(os.environ['TRAIN_STEPS']),
+    seed_steps=int(os.environ['SEED_STEPS']),
+    eval_interval=int(os.environ['EVAL_INTERVAL']),
+    eval_episodes=int(os.environ['EVAL_EPISODES']),
+)
+run_config_path = run_dir / 'run_config.request.json'
+run_config_path.write_text(json.dumps(run_config.__dict__, indent=2))
+print(run_config_path)
+PY
+)"
+
+echo "Running ${ENV_ID}/${AGENT_ID}/seed_${SEED}"
+uv run python main_benchmark.py \
+  --_mode single_run \
+  --_run_config_path="${RUN_CONFIG_PATH}"
