@@ -33,6 +33,12 @@ def build_parser():
     parser.add_argument('--slurm_gpus_per_task', type=int, default=None)
     parser.add_argument('--slurm_account', default=None)
     parser.add_argument('--slurm_mem', default=None)
+    parser.add_argument('--wandb', action='store_true')
+    parser.add_argument('--wandb_project', default='misl-benchmark')
+    parser.add_argument('--wandb_entity', default=None)
+    parser.add_argument('--wandb_group', default=None)
+    parser.add_argument('--wandb_tags', default=None)
+    parser.add_argument('--wandb_mode', choices=('online', 'offline'), default='online')
 
     parser.add_argument('--_mode', choices=('orchestrate', 'single_run'), default='orchestrate')
     parser.add_argument('--_run_config_path', default=None)
@@ -109,6 +115,14 @@ def _orchestrate(args):
         'seed_steps': args.seed_steps,
         'eval_interval': args.eval_interval,
         'eval_episodes': args.eval_episodes,
+        'wandb': {
+            'enabled': args.wandb,
+            'project': args.wandb_project,
+            'entity': args.wandb_entity,
+            'group': args.wandb_group,
+            'tags': [] if args.wandb_tags is None else [tag.strip() for tag in args.wandb_tags.split(',') if tag.strip()],
+            'mode': args.wandb_mode,
+        },
     }
     launchers.write_manifest(benchmark_dir, manifest)
     jobs = launchers.materialize_jobs(
@@ -120,6 +134,14 @@ def _orchestrate(args):
         seed_steps=args.seed_steps,
         eval_interval=args.eval_interval,
         eval_episodes=args.eval_episodes,
+        wandb_enabled=args.wandb,
+        wandb_project=args.wandb_project,
+        wandb_entity=args.wandb_entity,
+        wandb_group=args.wandb_group,
+        wandb_mode=args.wandb_mode,
+        wandb_tags=tuple(
+            tag.strip() for tag in ([] if args.wandb_tags is None else args.wandb_tags.split(',')) if tag.strip()
+        ),
     )
 
     pending_jobs = jobs

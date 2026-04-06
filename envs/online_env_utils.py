@@ -1,3 +1,6 @@
+import os
+import platform
+
 import gymnasium
 import numpy as np
 
@@ -88,6 +91,13 @@ class CoordinateInfoWrapper(gymnasium.Wrapper):
         return observation, reward, terminated, truncated, info
 
 
+def _configure_headless_mujoco():
+    if platform.system() == 'Darwin':
+        return
+    os.environ.setdefault('MUJOCO_GL', 'egl')
+    os.environ.setdefault('PYOPENGL_PLATFORM', 'egl')
+
+
 def _extract_ant_coordinates(env, _observation, info):
     if 'x_position' in info and 'y_position' in info:
         return np.array([info['x_position'], info['y_position']], dtype=np.float32)
@@ -112,20 +122,23 @@ def _wrap_common(env, frame_stack, coord_rounding_decimals, seed, max_episode_st
 
 
 def _make_ant(seed):
+    from envs.mujoco.ant_env import AntEnv
+
     del seed
-    env = gymnasium.make('Ant-v5', render_mode='rgb_array', terminate_when_unhealthy=False)
-    env = CoordinateInfoWrapper(env, _extract_ant_coordinates)
+    env = AntEnv()
     return env, 200
 
 
 def _make_half_cheetah(seed):
+    from envs.mujoco.half_cheetah_env import HalfCheetahEnv
+
     del seed
-    env = gymnasium.make('HalfCheetah-v5', render_mode='rgb_array')
-    env = CoordinateInfoWrapper(env, _extract_half_cheetah_coordinates)
+    env = HalfCheetahEnv()
     return env, 200
 
 
 def _make_dmc_humanoid(seed):
+    _configure_headless_mujoco()
     from envs.custom_dmc_tasks import dmc
 
     env = LegacyGymAdapter(dmc.make('humanoid_run_color', obs_type='pixels', frame_stack=1, action_repeat=2, seed=seed or 0))
@@ -133,6 +146,7 @@ def _make_dmc_humanoid(seed):
 
 
 def _make_dmc_quadruped(seed):
+    _configure_headless_mujoco()
     from envs.custom_dmc_tasks import dmc
 
     env = LegacyGymAdapter(

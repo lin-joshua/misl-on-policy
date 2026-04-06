@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
+from envs.online_env_utils import make_online_env
 from utils.state_normalizer import (
     PresetNormalizer,
     PresetStats,
@@ -46,6 +47,17 @@ class StateNormalizerTest(unittest.TestCase):
     def test_only_vector_observations_are_auto_normalized(self):
         self.assertTrue(should_normalize_observations((17,)))
         self.assertFalse(should_normalize_observations((64, 64, 9)))
+
+    def test_locomotion_presets_match_environment_shapes(self):
+        for env_id in ['ant', 'half_cheetah']:
+            with self.subTest(env=env_id):
+                env = make_online_env(env_id, seed=0)
+                try:
+                    preset = load_normalizer_preset(env_id)
+                    self.assertIsNotNone(preset)
+                    self.assertEqual(preset['stats'].observation_shape, tuple(env.observation_space.shape))
+                finally:
+                    env.close()
 
 
 if __name__ == '__main__':

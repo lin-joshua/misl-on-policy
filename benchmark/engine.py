@@ -15,7 +15,7 @@ from benchmark.registry import ENV_SPECS, build_agent_config, get_collection_rou
 from envs.online_env_utils import make_online_env
 from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten_scalars
-from utils.log_utils import CsvLogger
+from utils.log_utils import CompositeLogger, CsvLogger, WandbLogger
 from utils.pretraining_metrics import compute_pretraining_metrics
 from utils.state_normalizer import load_normalizer_preset, should_normalize_observations
 
@@ -35,6 +35,13 @@ class RunConfig:
     num_epochs: int = 1
     coord_rounding_decimals: int = 2
     eval_temperature: float = 0.0
+    wandb_enabled: bool = False
+    wandb_project: str | None = None
+    wandb_entity: str | None = None
+    wandb_group: str | None = None
+    wandb_name: str | None = None
+    wandb_tags: tuple[str, ...] = ()
+    wandb_mode: str = 'online'
 
 
 def _json_ready(value):
@@ -148,8 +155,22 @@ def run_single_experiment(run_config: RunConfig):
     (run_dir / 'run_config.json').write_text(json.dumps(_json_ready(asdict(run_config)), indent=2))
     (run_dir / 'agent_config.json').write_text(json.dumps(_json_ready(config), indent=2))
 
-    train_logger = CsvLogger(run_dir / 'train.csv')
-    eval_logger = CsvLogger(run_dir / 'eval.csv')
+    wandb_logger = WandbLogger(
+        enabled=run_config.wandb_enabled,
+        project=run_config.wandb_project,
+        entity=run_config.wandb_entity,
+        group=run_config.wandb_group,
+        name=run_config.wandb_name,
+        tags=list(run_config.wandb_tags),
+        mode=run_config.wandb_mode,
+        run_dir=run_dir,
+        config={
+            'run': _json_ready(asdict(run_config)),
+            'agent': _json_ready(config),
+        },
+    )
+    train_logger = CompositeLogger(CsvLogger(run_dir / 'train.csv'), wandb_logger)
+    eval_logger = CompositeLogger(CsvLogger(run_dir / 'eval.csv'), wandb_logger)
 
     first_time = time.time()
     last_time = time.time()

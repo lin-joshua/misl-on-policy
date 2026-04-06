@@ -139,6 +139,12 @@ def materialize_jobs(
     seed_steps: int,
     eval_interval: int,
     eval_episodes: int,
+    wandb_enabled: bool = False,
+    wandb_project: str | None = None,
+    wandb_entity: str | None = None,
+    wandb_group: str | None = None,
+    wandb_mode: str = 'online',
+    wandb_tags: tuple[str, ...] = (),
 ):
     jobs = []
     for env_id in env_ids:
@@ -154,6 +160,13 @@ def materialize_jobs(
                     seed_steps=seed_steps,
                     eval_interval=eval_interval,
                     eval_episodes=eval_episodes,
+                    wandb_enabled=wandb_enabled,
+                    wandb_project=wandb_project,
+                    wandb_entity=wandb_entity,
+                    wandb_group=wandb_group or benchmark_dir.name,
+                    wandb_name=f'{env_id}-{agent_id}-seed{seed}',
+                    wandb_tags=tuple(wandb_tags),
+                    wandb_mode=wandb_mode,
                 )
                 run_dir.mkdir(parents=True, exist_ok=True)
                 run_config_path = run_dir / 'run_config.request.json'
@@ -280,7 +293,12 @@ def _spawn_local_job(job: BenchmarkJob, *, slot_index: int, device: str | None, 
     env = os.environ.copy()
     if device is not None:
         env['CUDA_VISIBLE_DEVICES'] = device
+        env.setdefault('JAX_PLATFORMS', 'cuda')
         env['XLA_PYTHON_CLIENT_PREALLOCATE'] = 'false'
+    elif 'JAX_PLATFORMS' not in env and 'CUDA_VISIBLE_DEVICES' not in env:
+        # Local benchmark jobs without an explicit device selection should not
+        # accidentally probe a partially configured CUDA runtime.
+        env['JAX_PLATFORMS'] = 'cpu'
 
     process = subprocess.Popen(
         [

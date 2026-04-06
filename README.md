@@ -31,7 +31,7 @@ Default benchmark run:
 - suite: all six environments
 - seeds: `0,1,2`
 
-The environment code for Kitchen and RoboBin is vendored into this repo. There is no longer a dependency on a sibling `contrastive-successor-features` checkout.
+The benchmark now uses the vendored custom CSF environment stack for all six benchmark environments. There is no runtime dependency on a sibling `contrastive-successor-features` checkout.
 
 ## Installation
 
@@ -111,6 +111,23 @@ uv run python main_benchmark.py \
   --eval_interval=1 \
   --eval_episodes=1
 ```
+
+Enable Weights & Biases logging for the benchmark runs:
+
+```bash
+uv run python main_benchmark.py \
+  --agents=csf,metra \
+  --envs=ant,half_cheetah \
+  --seeds=0,1 \
+  --train_steps=2 \
+  --seed_steps=1 \
+  --eval_interval=1 \
+  --eval_episodes=1 \
+  --wandb \
+  --wandb_project=misl-benchmark
+```
+
+`wandb` logging is optional. CSV logs under each run directory remain the canonical inputs for aggregation and plotting.
 
 Re-aggregate and redraw plots from an existing benchmark directory:
 
@@ -209,6 +226,12 @@ Public flags:
 - `--slurm_gpus_per_task`
 - `--slurm_account`
 - `--slurm_mem`
+- `--wandb`
+- `--wandb_project`
+- `--wandb_entity`
+- `--wandb_group`
+- `--wandb_tags`
+- `--wandb_mode`
 
 `--envs` overrides `--suite`.
 
@@ -220,8 +243,8 @@ The registry in `benchmark/registry.py` owns the benchmark configuration.
 
 Environment defaults:
 
-- `ant`: state observations, 200-step episodes
-- `half_cheetah`: state observations, 200-step episodes
+- `ant`: custom CSF MuJoCo state observations, 200-step episodes
+- `half_cheetah`: custom CSF MuJoCo state observations, 200-step episodes
 - `quadruped`: image observations, `frame_stack=3`, `encoder=impala_small`, 200-step episodes
 - `humanoid`: image observations, `frame_stack=3`, `encoder=impala_small`, 200-step episodes
 - `kitchen`: image observations, `frame_stack=3`, `encoder=impala_small`, 50-step episodes
@@ -290,6 +313,7 @@ Each benchmark directory contains:
 - `runs/<env>/<agent>/seed_<seed>/observation_normalizer.json`
 - `runs/<env>/<agent>/seed_<seed>/train.csv`
 - `runs/<env>/<agent>/seed_<seed>/eval.csv`
+- `runs/<env>/<agent>/seed_<seed>/wandb_run.json` when `--wandb` is enabled
 - `runs/<env>/<agent>/seed_<seed>/launcher.stdout.log`
 - `runs/<env>/<agent>/seed_<seed>/launcher.stderr.log`
 - `aggregate/coverage_curves.csv`

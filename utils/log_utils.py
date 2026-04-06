@@ -1,4 +1,5 @@
 import csv
+import json
 from pathlib import Path
 
 
@@ -26,3 +27,78 @@ class CsvLogger:
     def close(self):
         if self.file is not None:
             self.file.close()
+
+
+class CompositeLogger:
+    """Log metrics to multiple backends."""
+
+    def __init__(self, *loggers):
+        self.loggers = [logger for logger in loggers if logger is not None]
+
+    def log(self, row, step):
+        for logger in self.loggers:
+            logger.log(row, step=step)
+
+    def close(self):
+        for logger in self.loggers:
+            logger.close()
+
+
+class WandbLogger:
+    """Optional `wandb` logger with the same interface as `CsvLogger`."""
+
+    def __init__(
+        self,
+        *,
+        enabled,
+        project,
+        entity,
+        group,
+        name,
+        tags,
+        mode,
+        run_dir,
+        config,
+    ):
+        self.run = None
+        if not enabled:
+            return
+
+        if not project:
+            raise ValueError('`wandb` logging requires `wandb_project`.')
+
+        import wandb
+
+        run_dir = Path(run_dir)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        self.run = wandb.init(
+            project=project,
+            entity=entity,
+            group=group,
+            name=name,
+            tags=tags,
+            mode=mode,
+            dir=str(run_dir),
+            config=config,
+        )
+        metadata = {
+            'project': project,
+            'entity': entity,
+            'group': group,
+            'name': name,
+            'tags': tags,
+            'mode': mode,
+            'run_id': getattr(self.run, 'id', None),
+            'run_name': getattr(self.run, 'name', name),
+            'run_url': self.run.get_url() if hasattr(self.run, 'get_url') else None,
+        }
+        (run_dir / 'wandb_run.json').write_text(json.dumps(metadata, indent=2))
+
+    def log(self, row, step):
+        if self.run is not None:
+            self.run.log(dict(row), step=step)
+
+    def close(self):
+        if self.run is not None:
+            self.run.finish()
+            self.run = None

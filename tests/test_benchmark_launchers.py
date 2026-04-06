@@ -44,6 +44,95 @@ class BenchmarkLauncherTest(unittest.TestCase):
             pending_jobs = launchers.filter_pending_jobs(jobs, target_train_steps=2)
             self.assertEqual([job.seed for job in pending_jobs], [1])
 
+    def test_materialize_jobs_persists_wandb_config(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            benchmark_dir = Path(tmpdir) / 'benchmark'
+            jobs = launchers.materialize_jobs(
+                benchmark_dir,
+                env_ids=['ant'],
+                agent_ids=['csf'],
+                seeds=[0],
+                train_steps=2,
+                seed_steps=1,
+                eval_interval=1,
+                eval_episodes=1,
+                wandb_enabled=True,
+                wandb_project='proj',
+                wandb_entity='entity',
+                wandb_group='group',
+                wandb_mode='offline',
+                wandb_tags=('tag1', 'tag2'),
+            )
+
+            payload = json.loads(Path(jobs[0].run_config_path).read_text())
+            self.assertTrue(payload['wandb_enabled'])
+            self.assertEqual(payload['wandb_project'], 'proj')
+            self.assertEqual(payload['wandb_entity'], 'entity')
+            self.assertEqual(payload['wandb_group'], 'group')
+            self.assertEqual(payload['wandb_name'], 'ant-csf-seed0')
+            self.assertEqual(payload['wandb_tags'], ['tag1', 'tag2'])
+            self.assertEqual(payload['wandb_mode'], 'offline')
+
+    def test_spawn_local_job_defaults_to_cpu_without_explicit_device(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            benchmark_dir = Path(tmpdir) / 'benchmark'
+            jobs = launchers.materialize_jobs(
+                benchmark_dir,
+                env_ids=['ant'],
+                agent_ids=['csf'],
+                seeds=[0],
+                train_steps=2,
+                seed_steps=1,
+                eval_interval=1,
+                eval_episodes=1,
+            )
+
+            with mock.patch('benchmark.launchers.subprocess.Popen') as mock_popen:
+                mock_popen.return_value = mock.Mock()
+                handle = launchers._spawn_local_job(
+                    jobs[0],
+                    slot_index=0,
+                    device=None,
+                    main_script_path=Path('/tmp/main_benchmark.py'),
+                    cwd=benchmark_dir,
+                )
+
+            env = mock_popen.call_args.kwargs['env']
+            self.assertEqual(env['JAX_PLATFORMS'], 'cpu')
+            handle.stdout_handle.close()
+            handle.stderr_handle.close()
+
+    def test_spawn_local_job_prefers_cuda_for_explicit_device(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            benchmark_dir = Path(tmpdir) / 'benchmark'
+            jobs = launchers.materialize_jobs(
+                benchmark_dir,
+                env_ids=['ant'],
+                agent_ids=['csf'],
+                seeds=[0],
+                train_steps=2,
+                seed_steps=1,
+                eval_interval=1,
+                eval_episodes=1,
+            )
+
+            with mock.patch('benchmark.launchers.subprocess.Popen') as mock_popen:
+                mock_popen.return_value = mock.Mock()
+                handle = launchers._spawn_local_job(
+                    jobs[0],
+                    slot_index=0,
+                    device='0',
+                    main_script_path=Path('/tmp/main_benchmark.py'),
+                    cwd=benchmark_dir,
+                )
+
+            env = mock_popen.call_args.kwargs['env']
+            self.assertEqual(env['CUDA_VISIBLE_DEVICES'], '0')
+            self.assertEqual(env['JAX_PLATFORMS'], 'cuda')
+            self.assertEqual(env['XLA_PYTHON_CLIENT_PREALLOCATE'], 'false')
+            handle.stdout_handle.close()
+            handle.stderr_handle.close()
+
     def test_submit_slurm_array_writes_index_and_state(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             benchmark_dir = Path(tmpdir) / 'benchmark'
