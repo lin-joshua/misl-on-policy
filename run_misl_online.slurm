@@ -1,12 +1,12 @@
 #!/bin/bash
 #SBATCH --account=knorman
-#SBATCH --job-name=misl_online
+#SBATCH --job-name=long_misl
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:a100:1
 #SBATCH --mem=16G
-#SBATCH --time=01:00:00
+#SBATCH --time=08:00:00
 #SBATCH -e slurms/%j.err
 #SBATCH -o slurms/%j.out
 #SBATCH --no-requeue
@@ -40,9 +40,9 @@ export XLA_FLAGS=--xla_gpu_triton_gemm_any=true
 
 # Configurable args
 AGENT=${AGENT:-csf}                     # csf or ppo
-ENV_NAME=${ENV_NAME:-online-ant-v0}     # online-ant-v0 or online-humanoid-v0
+ENV_NAME=${ENV_NAME:-ant-public-repo}     # ant-public-repo or online-humanoid-v0
 SEED=${SEED:-0}
-TRAIN_STEPS=${TRAIN_STEPS:-1_000_000}
+TRAIN_STEPS=${TRAIN_STEPS:-30_000_000}
 SAVE_ROOT=${SAVE_ROOT:-/scratch/gpfs/KNORMAN/aw1907/exp/misl}
 WANDB_MODE=${WANDB_MODE:-offline}
 ENABLE_WANDB=${ENABLE_WANDB:-1}
@@ -57,6 +57,15 @@ RESTORE_PATH=${RESTORE_PATH:-}
 RESTORE_EPOCH=${RESTORE_EPOCH:-}
 WANDB_RUN_ID=${WANDB_RUN_ID:-}
 WANDB_RESUME=${WANDB_RESUME:-allow}
+SEED_STEPS=${SEED_STEPS:-}
+
+if [[ -z "$SEED_STEPS" ]]; then
+  if [[ -n "$RESTORE_PATH" ]]; then
+    SEED_STEPS=0
+  else
+    SEED_STEPS=10000
+  fi
+fi
 
 if [[ ! -d "$MUJOCO_DIR" ]]; then
   echo "Missing MuJoCo dir: $MUJOCO_DIR"
@@ -83,7 +92,7 @@ if [[ "$AGENT" == "csf" ]]; then
     LATENT_DIM=${LATENT_DIM:-2}
     UPDATES_PER_ROUND=${UPDATES_PER_ROUND:-50}
   fi
-  NUM_WORKERS=${NUM_WORKERS:-8}
+  NUM_WORKERS=${NUM_WORKERS:-1}  # paper says 8, public repo uses 1....
   COLLECTION_HORIZON=${COLLECTION_HORIZON:-200}
   TRAJECTORIES_PER_ROUND=${TRAJECTORIES_PER_ROUND:-8}
   EVAL_EPISODES=${EVAL_EPISODES:-48}
@@ -106,6 +115,7 @@ if [[ "$AGENT" == "csf" ]]; then
     --enable_wandb="$ENABLE_WANDB" \
     --wandb_mode="$WANDB_MODE" \
     --env_name="$ENV_NAME" \
+    --seed_steps="$SEED_STEPS" \
     --train_steps="$TRAIN_STEPS" \
     --seed="$SEED" \
     --save_dir="$SAVE_ROOT" \

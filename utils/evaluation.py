@@ -122,6 +122,13 @@ def evaluate(
             add_to(traj, transition)
             observation = next_observation
             observation_policy = next_observation_policy
+
+        traj['env_infos'] = {
+            'coordinates': np.asarray([step_info.get('coordinates', np.zeros(2)) for step_info in traj['info']]),
+            'next_coordinates': np.asarray(
+                [step_info.get('next_coordinates', np.zeros(2)) for step_info in traj['info']]
+            ),
+        }
         if i < num_eval_episodes:
             add_to(stats, flatten(info))
             trajs.append(traj)

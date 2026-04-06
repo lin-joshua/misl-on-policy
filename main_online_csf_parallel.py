@@ -27,7 +27,7 @@ from utils.log_utils import (
     get_wandb_video,
     setup_wandb,
 )
-from utils.state_normalizer import RunningMeanStd
+from utils.state_normalizer import PresetNormalizer, get_normalizer_preset
 
 FLAGS = flags.FLAGS
 
@@ -39,8 +39,8 @@ flags.DEFINE_string('wandb_resume', 'allow', 'W&B resume mode when wandb_run_id 
 flags.DEFINE_integer('seed', 0, 'Random seed.')
 flags.DEFINE_string(
     'env_name',
-    'online-ant-v0',
-    'Environment name. (online-ant-v0, online-humanoid-v0, cube-single, visual-cube-single, etc.)',
+    'ant-public-repo',
+    'Environment name. (ant-public-repo, online-humanoid-v0, cube-single, visual-cube-single, etc.)',
 )
 flags.DEFINE_string('save_dir', 'exp/', 'Save directory.')
 flags.DEFINE_string('restore_path', None, 'Restore path.')
@@ -64,8 +64,16 @@ flags.DEFINE_integer('log_interval', 10000, 'Logging interval in environment ste
 flags.DEFINE_integer('eval_interval', 100000, 'Evaluation interval in environment steps.')
 flags.DEFINE_integer('save_interval', 100000, 'Checkpoint interval in environment steps.')
 
-flags.DEFINE_integer('eval_episodes', 48, 'Number of eval episodes (policy coverage uses union over these).')
-flags.DEFINE_float('eval_temperature', 0, 'Actor temperature for evaluation (0 = deterministic).')
+flags.DEFINE_integer(
+    'eval_episodes',
+    48,
+    'Kept for compatibility; CSF parallel eval is hard-fixed to 48 episodes for paper protocol.',
+)
+flags.DEFINE_float(
+    'eval_temperature',
+    0,
+    'Kept for compatibility; CSF parallel eval is hard-fixed to deterministic actions.',
+)
 flags.DEFINE_integer('video_episodes', 0, 'Number of video episodes.')
 flags.DEFINE_integer('video_frame_skip', 3, 'Frame skip for videos.')
 flags.DEFINE_integer('visualize_coverage', 1, 'Whether to visualize coverage trajectories.')
@@ -115,31 +123,6 @@ def _infer_wandb_run_id_from_restore_path(restore_path: str):
     if '-' not in run_name:
         return None
     return run_name.rsplit('-', 1)[-1]
-
-
-def _compute_policy_state_coverage(trajs, env_name: str) -> float:
-    """Compute METRA-style policy coverage from union of binned trajectory coordinates."""
-    coords_list = []
-    for traj in trajs:
-        coords = np.asarray(traj.get('coord', []))
-        if coords.size == 0:
-            continue
-        coords_list.append(coords)
-
-    if not coords_list:
-        return 0.0
-
-    coords = np.concatenate(coords_list, axis=0)
-
-    # METRA-style binning choice for locomotion tasks.
-    if 'halfcheetah' in env_name:
-        coords = coords[:, :1]
-    else:
-        coords = coords[:, :2]
-
-    bins = np.floor(coords).astype(np.int32)
-    unique_bins = np.unique(bins, axis=0)
-    return float(len(unique_bins))
 
 
 def _mean_dict(dict_of_lists):
@@ -248,11 +231,15 @@ def main(_):
     ob, _ = env.reset(seed=FLAGS.seed)
 
     use_state_normalizer = ('ant' in FLAGS.env_name or 'humanoid' in FLAGS.env_name) and FLAGS.frame_stack is None
-    obs_rms = RunningMeanStd(shape=np.asarray(ob[0]).shape) if use_state_normalizer else None
-    if obs_rms is not None:
-        obs_rms.update(ob)
-        ob_policy = obs_rms.normalize(ob)
+    if use_state_normalizer:
+        if 'ant' in FLAGS.env_name:
+            mean, std = get_normalizer_preset('ant_preset')
+        else:
+            raise NotImplementedError('Need preset normalizer for this env.')
+        obs_normalizer = PresetNormalizer(mean, std)
+        ob_policy = obs_normalizer.normalize(ob)
     else:
+        obs_normalizer = None
         ob_policy = ob
 
     example_transition = dict(
@@ -323,9 +310,9 @@ def main(_):
             next_ob, rewards, terminated, truncated, infos = env.step(actions)
 
             next_ob = np.asarray(next_ob)
-            if obs_rms is not None:
-                obs_rms.update(next_ob)
-                next_ob_policy = obs_rms.normalize(next_ob)
+            if obs_normalizer is not None:
+                obs_normalizer.normalize(next_ob)
+                next_ob_policy = obs_normalizer.normalize(next_ob)
             else:
                 next_ob_policy = next_ob
             rewards = np.asarray(rewards)
@@ -342,7 +329,11 @@ def main(_):
 
                 next_ob_i = next_ob[idx]
                 if done[idx] and final_obs is not None and final_obs_mask is not None and bool(final_obs_mask[idx]):
-                    next_ob_i = final_obs[idx]
+                    next_ob_i = np.asarray(final_obs[idx])
+                    next_ob_i_policy = obs_normalizer.normalize(next_ob_i) if obs_normalizer is not None else next_ob_i
+                else:
+                    next_ob_i = np.asarray(next_ob[idx])
+                    next_ob_i_policy = np.asarray(next_ob_policy[idx])
 
                 replay_buffer.add_transition(
                     dict(
@@ -350,10 +341,10 @@ def main(_):
                         actions=np.asarray(actions[idx]),
                         rewards=float(rewards[idx]),
                         masks=float(not bool(terminated[idx])),
-                        next_observations=np.asarray(next_ob_policy[idx] if next_ob_i is next_ob[idx] else obs_rms.normalize(np.asarray(next_ob_i)) if obs_rms is not None else np.asarray(next_ob_i)),
+                        next_observations=next_ob_i_policy,
                         latents=np.asarray(latents[idx]),
                     )
-                )
+            )
 
                 global_step += 1
                 collected_steps += 1
@@ -422,14 +413,18 @@ def main(_):
                 env=eval_env,
                 render_env=render_env,
                 config=config,
-                num_eval_episodes=FLAGS.eval_episodes,
+                num_eval_episodes=48,
                 num_video_episodes=FLAGS.video_episodes,
                 video_frame_skip=FLAGS.video_frame_skip,
-                eval_temperature=FLAGS.eval_temperature,
-                obs_normalizer=obs_rms,
+                eval_temperature=0.0,
+                obs_normalizer=obs_normalizer,
             )
             eval_metrics.update({f'evaluation/{k}': v for k, v in eval_info.items()})
-            eval_metrics['evaluation/policy_state_coverage'] = _compute_policy_state_coverage(trajs, FLAGS.env_name)
+
+            if not hasattr(eval_env.unwrapped, 'calc_eval_metrics'):
+                raise NotImplementedError('Environment must implement calc_eval_metrics(...) for coverage metrics.')
+            mujoco_metrics = eval_env.unwrapped.calc_eval_metrics(trajs, is_option_trajectories=True)
+            eval_metrics.update({f'evaluation/{k}': v for k, v in mujoco_metrics.items()})
 
             if FLAGS.video_episodes > 0:
                 video = get_wandb_video(renders=renders)

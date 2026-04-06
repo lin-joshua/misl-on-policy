@@ -30,8 +30,8 @@ flags.DEFINE_integer('enable_wandb', 1, 'Whether to use wandb.')
 flags.DEFINE_string('wandb_run_group', 'MISL', 'Run group.')
 flags.DEFINE_string('wandb_mode', 'offline', 'Wandb mode.')
 flags.DEFINE_integer('seed', 0, 'Random seed.')
-flags.DEFINE_string('env_name', 'online-ant-v0', 
-                    'Environment name. (online-ant-v0, online-humanoid-v0, cube-single, visual-cube-single, etc.)')
+flags.DEFINE_string('env_name', 'ant-public-repo', 
+                    'Environment name. (ant-public-repo, online-humanoid-v0, cube-single, visual-cube-single, etc.)')
 flags.DEFINE_string('save_dir', 'exp/', 'Save directory.')
 flags.DEFINE_string('restore_path', None, 'Restore path.')
 flags.DEFINE_integer('restore_epoch', None, 'Restore epoch.')

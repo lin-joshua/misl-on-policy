@@ -45,13 +45,25 @@ def make_online_env(env_name, frame_stack=None, coord_rounding_decimals=0, heigh
         height: Height of the rendered image (optional).
         width: Width of the rendered image (optional).
     """
+    if env_name == 'online-ant-v0':
+        raise ValueError('online-ant-v0 has been removed. Use ant-public-repo instead.')
+
     import ogbench.online_locomotion  # noqa
     import ogbench.locomaze  # noqa
     import ogbench.manipspace  # noqa
 
     # Set camera.
     extra_kwargs = dict()
-    if 'humanoid' in env_name or 'ant' in env_name:
+    if env_name == 'ant-public-repo':
+        extra_kwargs.update(
+            render_mode='rgb_array',
+            camera_name='back',
+        )
+        if height is not None:
+            extra_kwargs['height'] = height
+        if width is not None:
+            extra_kwargs['width'] = width
+    elif 'humanoid' in env_name or 'ant' in env_name:
         extra_kwargs.update(
             render_mode='rgb_array',
             camera_name='back'
@@ -73,9 +85,16 @@ def make_online_env(env_name, frame_stack=None, coord_rounding_decimals=0, heigh
         raise NotImplementedError()
 
     # Make environment.
-    env = gymnasium.make(env_name, **extra_kwargs)
+    if env_name == 'ant-public-repo':
+        from envs.mujoco import AntEnv
 
-    if 'humanoid' in env_name or 'ant' in env_name:
+        env = AntEnv(**extra_kwargs)
+    else:
+        env = gymnasium.make(env_name, **extra_kwargs)
+
+    if env_name == 'ant-public-repo':
+        env = CoverageWrapper(env, ['coordinates'])
+    elif 'humanoid' in env_name or 'ant' in env_name:
         env = CoverageWrapper(env, ['.*position'])
     elif 'cube' in env_name:
         env = CoverageWrapper(env, ['.*privileged/block_\d+_pos.*'])
