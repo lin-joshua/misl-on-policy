@@ -153,6 +153,7 @@ class BenchmarkLauncherTest(unittest.TestCase):
             self.assertTrue((benchmark_dir / 'aggregate' / 'final_metrics.csv').exists())
             self.assertTrue((benchmark_dir / 'plots' / 'ant__coverage.png').exists())
             self.assertTrue((benchmark_dir / 'plots' / 'benchmark_grid.png').exists())
+            self.assertTrue((benchmark_dir / 'plots' / 'state_coverage_vs_env_steps.png').exists())
 
 
 if __name__ == '__main__':

@@ -53,6 +53,7 @@ def evaluate(
     num_video_episodes=0,
     video_frame_skip=3,
     eval_temperature=0,
+    observation_normalizer=None,
 ):
     """Evaluate the agent and collect trajectory info histories."""
     del config
@@ -72,6 +73,7 @@ def evaluate(
         should_render = render_env is not None and episode_idx >= num_eval_episodes
 
         observation, _ = env.reset()
+        policy_observation = observation_normalizer.normalize(observation) if observation_normalizer is not None else observation
         if should_render:
             render_env.reset()
         done = False
@@ -84,10 +86,15 @@ def evaluate(
 
         render = []
         while not done:
-            action = actor_fn(observations=observation, latents=latent, temperature=eval_temperature)
+            action = actor_fn(observations=policy_observation, latents=latent, temperature=eval_temperature)
             action = np.clip(np.array(action), -1, 1)
 
             next_observation, reward, terminated, truncated, info = env.step(action)
+            next_policy_observation = (
+                observation_normalizer.normalize(next_observation)
+                if observation_normalizer is not None
+                else next_observation
+            )
             done = terminated or truncated
             step += 1
 
@@ -111,6 +118,7 @@ def evaluate(
             )
             add_to(traj, transition)
             observation = next_observation
+            policy_observation = next_policy_observation
 
         if episode_idx < num_eval_episodes:
             add_to(stats, flatten_scalars(info))

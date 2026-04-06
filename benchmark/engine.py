@@ -11,12 +11,13 @@ import numpy as np
 import tqdm
 
 from agents import agents as agent_classes
-from benchmark.registry import ENV_SPECS, build_agent_config
+from benchmark.registry import ENV_SPECS, build_agent_config, get_collection_round_steps
 from envs.online_env_utils import make_online_env
 from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten_scalars
 from utils.log_utils import CsvLogger
 from utils.pretraining_metrics import compute_pretraining_metrics
+from utils.state_normalizer import load_normalizer_preset, should_normalize_observations
 
 
 @dataclass
@@ -58,6 +59,45 @@ def _finalize_agent_config(env_id, config, env):
     return config
 
 
+def _normalize_observation(observation_normalizer, observation):
+    observation = np.asarray(observation)
+    if observation_normalizer is None:
+        return observation
+    return observation_normalizer.normalize(observation)
+
+
+def _maybe_load_observation_normalizer(env_id, env, run_dir: Path):
+    if not should_normalize_observations(env.observation_space.shape):
+        return None
+
+    preset = load_normalizer_preset(env_id)
+    if preset is None:
+        raise FileNotFoundError(
+            f'Missing state normalizer preset for vector environment `{env_id}`. '
+            'Run `uv run python utils/precompute_state_normalizer_presets.py --envs='
+            f'{env_id}` first.'
+        )
+
+    preset_shape = preset['stats'].observation_shape
+    env_shape = tuple(env.observation_space.shape)
+    if preset_shape != env_shape:
+        raise ValueError(
+            f'State normalizer preset for `{env_id}` has shape {preset_shape}, '
+            f'but the environment produces observations with shape {env_shape}.'
+        )
+
+    metadata = preset['stats'].to_dict()
+    metadata['preset_path'] = str(preset['path'])
+    (run_dir / 'observation_normalizer.json').write_text(json.dumps(_json_ready(metadata), indent=2))
+    return preset['normalizer']
+
+
+def _resolve_training_schedule(run_config: RunConfig, env_spec):
+    if run_config.train_interval != 1 or run_config.num_epochs != 1:
+        return run_config.train_interval, run_config.num_epochs
+    return get_collection_round_steps(env_spec.env_id), env_spec.gradient_updates_per_round
+
+
 def run_single_experiment(run_config: RunConfig):
     run_dir = Path(run_config.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -84,13 +124,17 @@ def run_single_experiment(run_config: RunConfig):
     config = build_agent_config(run_config.agent_id, run_config.env_id)
     agent_class = agent_classes[run_config.agent_id]
     config = _finalize_agent_config(run_config.env_id, config, env)
+    observation_normalizer = _maybe_load_observation_normalizer(run_config.env_id, env, run_dir)
+    train_interval, num_epochs = _resolve_training_schedule(run_config, env_spec)
 
+    initial_observation, _ = env.reset(seed=run_config.seed)
+    observation = _normalize_observation(observation_normalizer, initial_observation)
     example_transition = dict(
-        observations=env.observation_space.sample(),
+        observations=observation,
         actions=env.action_space.sample(),
         rewards=0.0,
         masks=1.0,
-        next_observations=env.observation_space.sample(),
+        next_observations=observation,
     )
     if agent_class.uses_latents:
         example_transition['latents'] = np.zeros(config['latent_dim'], dtype=np.float32)
@@ -120,7 +164,6 @@ def run_single_experiment(run_config: RunConfig):
         expl_rng, latent_rng = jax.random.split(expl_rng)
         return np.array(agent.sample_latents(1, seed=latent_rng).squeeze(0))
 
-    observation, _ = env.reset(seed=run_config.seed)
     latent = sample_episode_latent()
 
     for step in tqdm.tqdm(range(1, run_config.train_steps + 1), smoothing=0.1, dynamic_ncols=True):
@@ -131,7 +174,8 @@ def run_single_experiment(run_config: RunConfig):
             action = agent.sample_actions(observations=observation, latents=latent, seed=action_rng)
         action = np.array(action)
 
-        next_observation, reward, terminated, truncated, info = env.step(action)
+        next_raw_observation, reward, terminated, truncated, info = env.step(action)
+        next_observation = _normalize_observation(observation_normalizer, next_raw_observation)
         transition = dict(
             observations=observation,
             actions=action,
@@ -146,11 +190,18 @@ def run_single_experiment(run_config: RunConfig):
 
         if terminated or truncated:
             expl_metrics = {f'exploration/{key}': value for key, value in flatten_scalars(info).items()}
-            observation, _ = env.reset()
+            reset_observation, _ = env.reset()
+            observation = _normalize_observation(observation_normalizer, reset_observation)
             latent = sample_episode_latent()
 
-        if replay_buffer.size >= run_config.seed_steps and step % run_config.train_interval == 0:
-            for _ in range(run_config.num_epochs):
+        training_steps_since_seed = step - run_config.seed_steps
+        should_update = (
+            replay_buffer.size >= max(run_config.seed_steps, config['batch_size'])
+            and training_steps_since_seed > 0
+            and training_steps_since_seed % train_interval == 0
+        )
+        if should_update:
+            for _ in range(num_epochs):
                 batch = replay_buffer.sample(config['batch_size'])
                 agent, update_info = agent.update(batch)
 
@@ -172,6 +223,7 @@ def run_single_experiment(run_config: RunConfig):
                 num_eval_episodes=run_config.eval_episodes,
                 num_video_episodes=0,
                 eval_temperature=run_config.eval_temperature,
+                observation_normalizer=observation_normalizer,
             )
             eval_metrics.update({f'evaluation/{key}': value for key, value in eval_info.items()})
             eval_metrics.update(

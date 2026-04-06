@@ -10,6 +10,22 @@ def default_init(scale=1.0):
     return nn.initializers.variance_scaling(scale, 'fan_avg', 'uniform')
 
 
+ACTIVATIONS = {
+    'gelu': nn.gelu,
+    'relu': nn.relu,
+    'tanh': nn.tanh,
+}
+
+
+def resolve_activation(activation: Any):
+    if isinstance(activation, str):
+        if activation not in ACTIVATIONS:
+            supported = ', '.join(sorted(ACTIVATIONS))
+            raise ValueError(f'Unsupported activation `{activation}`. Supported: {supported}.')
+        return ACTIVATIONS[activation]
+    return activation
+
+
 def ensemblize(cls, num_qs, in_axes=None, out_axes=0, **kwargs):
     return nn.vmap(
         cls,
@@ -103,9 +119,15 @@ class Actor(nn.Module):
     const_std: bool = True
     final_fc_init_scale: float = 1e-2
     encoder: nn.Module = None
+    activations: Any = nn.gelu
 
     def setup(self):
-        self.actor_net = MLP(self.hidden_dims, activate_final=True, layer_norm=self.layer_norm)
+        self.actor_net = MLP(
+            self.hidden_dims,
+            activations=resolve_activation(self.activations),
+            activate_final=True,
+            layer_norm=self.layer_norm,
+        )
         self.mean_net = nn.Dense(self.action_dim, kernel_init=default_init(self.final_fc_init_scale))
         if self.state_dependent_std:
             self.log_std_net = nn.Dense(self.action_dim, kernel_init=default_init(self.final_fc_init_scale))
@@ -166,6 +188,7 @@ class Value(nn.Module):
     layer_norm: bool = True
     num_ensembles: int = 1
     encoder: nn.Module = None
+    activations: Any = nn.gelu
 
     def setup(self):
         mlp_class = MLP
@@ -173,6 +196,7 @@ class Value(nn.Module):
             mlp_class = ensemblize(mlp_class, self.num_ensembles)
         value_net = mlp_class(
             (*self.hidden_dims, self.value_dim),
+            activations=resolve_activation(self.activations),
             activate_final=False,
             layer_norm=self.layer_norm
         )
@@ -219,6 +243,7 @@ class GCValue(nn.Module):
     layer_norm: bool = True
     num_ensembles: int = 1
     gc_encoder: nn.Module = None
+    activations: Any = nn.gelu
 
     def setup(self):
         mlp_class = MLP
@@ -228,6 +253,7 @@ class GCValue(nn.Module):
 
         self.value_net = mlp_class(
             (*self.hidden_dims, self.value_dim),
+            activations=resolve_activation(self.activations),
             activate_final=False,
             layer_norm=self.layer_norm
         )
@@ -284,10 +310,12 @@ class GCActor(nn.Module):
     const_std: bool = True
     final_fc_init_scale: float = 1e-2
     gc_encoder: nn.Module = None
+    activations: Any = nn.gelu
 
     def setup(self):
         self.actor_net = MLP(
             self.hidden_dims,
+            activations=resolve_activation(self.activations),
             activate_final=True,
             layer_norm=self.layer_norm
         )

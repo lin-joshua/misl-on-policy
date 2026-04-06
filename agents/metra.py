@@ -270,6 +270,7 @@ class METRAAgent(flax.struct.PyTreeNode):
             layer_norm=config['repr_layer_norm'],
             num_ensembles=1,
             encoder=encoders.get('repr'),
+            activations=config['repr_activation'],
         )
 
         # critic
@@ -279,6 +280,7 @@ class METRAAgent(flax.struct.PyTreeNode):
             layer_norm=config['value_layer_norm'],
             num_ensembles=2,
             gc_encoder=encoders.get('critic'),
+            activations=config['value_activation'],
         )
 
         # actor
@@ -291,6 +293,7 @@ class METRAAgent(flax.struct.PyTreeNode):
             const_std=False,
             final_fc_init_scale=config['actor_fc_scale'],
             gc_encoder=encoders.get('actor'),
+            activations=config['actor_activation'],
         )
 
         # constraint coefficient
@@ -329,9 +332,9 @@ def get_config():
             agent_name='metra',  # Agent name.
             lr=3e-4,  # Learning rate.
             batch_size=256,  # Batch size.
-            repr_hidden_dims=(512, 512, 512, 512),  # State representation network hidden dimensions.
-            value_hidden_dims=(512, 512, 512, 512),  # Successor feature network hidden dimensions.
-            actor_hidden_dims=(512, 512, 512, 512),  # Actor network hidden dimensions.
+            repr_hidden_dims=(1024,),  # State representation network hidden dimensions.
+            value_hidden_dims=(1024,),  # Successor feature network hidden dimensions.
+            actor_hidden_dims=(1024,),  # Actor network hidden dimensions.
             repr_layer_norm=True,  # Whether to use layer normalization for the state representations.
             value_layer_norm=True,  # Whether to use layer normalization for the successor features.
             actor_layer_norm=True,  # Whether to use layer normalization for the actor.
@@ -349,6 +352,9 @@ def get_config():
             backup_entropy=False,  # Whether to back up entropy in the critic loss.
             normalize_q_loss=False,  # Whether to normalize the Q loss.
             encoder=ml_collections.config_dict.placeholder(str),  # visual encoder name (None, 'impala_small', etc.)
+            repr_activation='relu',  # Activation for the state representation network.
+            value_activation='relu',  # Activation for the successor feature network.
+            actor_activation='tanh',  # Activation for the actor network.
         )
     )
     return config

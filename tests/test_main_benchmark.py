@@ -15,7 +15,7 @@ class MainBenchmarkSmokeTest(unittest.TestCase):
                 sys.executable,
                 'main_benchmark.py',
                 '--launcher=local',
-                '--max_concurrent_runs=2',
+                '--max_concurrent_runs=1',
                 '--agents=csf,metra',
                 '--envs=ant,half_cheetah',
                 '--seeds=0,1',
@@ -43,6 +43,7 @@ class MainBenchmarkSmokeTest(unittest.TestCase):
             self.assertTrue((benchmark_dir / 'plots' / 'ant__coverage.png').exists())
             self.assertTrue((benchmark_dir / 'plots' / 'half_cheetah__coverage.png').exists())
             self.assertTrue((benchmark_dir / 'plots' / 'benchmark_grid.png').exists())
+            self.assertTrue((benchmark_dir / 'plots' / 'state_coverage_vs_env_steps.png').exists())
 
             subprocess.run(
                 [
@@ -59,7 +60,7 @@ class MainBenchmarkSmokeTest(unittest.TestCase):
                     sys.executable,
                     'main_benchmark.py',
                     '--launcher=local',
-                    '--max_concurrent_runs=2',
+                    '--max_concurrent_runs=1',
                     '--agents=csf,metra',
                     '--envs=ant,half_cheetah',
                     '--seeds=0,1',

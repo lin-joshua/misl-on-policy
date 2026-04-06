@@ -7,7 +7,7 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=gpu80
-#SBATCH --time=02:00:00
+#SBATCH --time=00:30:00
 #SBATCH --account=eladgroup
 #SBATCH --partition=pli
 #SBATCH --chdir=/scratch/gpfs/EHAZAN/jl5824/misl-in-jax
@@ -26,6 +26,10 @@ ARRAY_THROTTLE=8
 export JAX_PLATFORMS=cuda
 # Avoid grabbing most of GPU memory up front; this keeps cuBLAS initialization reliable.
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
+# Use EGL for MuJoCo/DM Control image rendering on headless GPU nodes.
+export MUJOCO_GL=egl
+export PYOPENGL_PLATFORM=egl
+export EGL_DEVICE_ID="${EGL_DEVICE_ID:-0}"
 
 AGENTS=(csf metra)
 ENVS=(ant half_cheetah)

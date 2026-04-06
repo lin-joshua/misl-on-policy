@@ -273,6 +273,7 @@ def launch_local_jobs(
 
 
 def _spawn_local_job(job: BenchmarkJob, *, slot_index: int, device: str | None, main_script_path: Path, cwd: Path):
+    job.run_path.mkdir(parents=True, exist_ok=True)
     stdout_handle = (job.run_path / 'launcher.stdout.log').open('w')
     stderr_handle = (job.run_path / 'launcher.stderr.log').open('w')
 

@@ -27,6 +27,9 @@ class EnvSpec:
     secondary_labels: tuple[str, ...] = ()
     latent_dims: dict[str, int] = field(default_factory=dict)
     agent_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+    trajectories_per_collection_round: int = 8
+    gradient_updates_per_round: int = 50
+    parallel_workers: int = 8
 
 
 AGENT_SPECS = {
@@ -68,6 +71,7 @@ ENV_SPECS = {
         frame_stack=3,
         encoder='impala_small',
         latent_dims={'csf': 4, 'metra': 4},
+        gradient_updates_per_round=200,
     ),
     'humanoid': EnvSpec(
         env_id='humanoid',
@@ -79,6 +83,7 @@ ENV_SPECS = {
         frame_stack=3,
         encoder='impala_small',
         latent_dims={'csf': 8, 'metra': 2},
+        gradient_updates_per_round=200,
     ),
     'kitchen': EnvSpec(
         env_id='kitchen',
@@ -90,6 +95,7 @@ ENV_SPECS = {
         frame_stack=3,
         encoder='impala_small',
         latent_dims={'csf': 4, 'metra': 24},
+        gradient_updates_per_round=100,
     ),
     'robobin': EnvSpec(
         env_id='robobin',
@@ -103,6 +109,9 @@ ENV_SPECS = {
         secondary_metrics=('evaluation/pretraining.success_rate',),
         secondary_labels=('Success rate',),
         latent_dims={'csf': 9, 'metra': 9},
+        trajectories_per_collection_round=10,
+        gradient_updates_per_round=100,
+        parallel_workers=10,
     ),
 }
 
@@ -182,3 +191,8 @@ def build_agent_config(agent_id: str, env_id: str):
     if 'encoder' in config:
         config['encoder'] = env_spec.encoder
     return config
+
+
+def get_collection_round_steps(env_id: str) -> int:
+    env_spec = ENV_SPECS[env_id]
+    return env_spec.max_episode_steps * env_spec.trajectories_per_collection_round

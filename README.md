@@ -154,6 +154,36 @@ Use the provided SLURM array script for the default Princeton cluster setup:
 sbatch scripts/pretrain_default_array.sh
 ```
 
+Run the dedicated Ant and HalfCheetah sweep end-to-end:
+
+```bash
+uv sync
+uv sync --extra dev
+uv run python utils/precompute_state_normalizer_presets.py \
+  --envs=ant,half_cheetah \
+  --overwrite
+sbatch scripts/pretrain_ant_halfcheetah_array.sh
+```
+
+The dedicated launcher is GPU-only. It exports `JAX_PLATFORMS=cuda`, uses EGL for headless MuJoCo rendering, and exits immediately if JAX does not see a GPU backend.
+
+When the array finishes, redraw aggregate CSVs and plots from the saved manifest:
+
+```bash
+uv run python main_benchmark.py \
+  --plot_only \
+  --save_dir=results/experiments/ant_halfcheetah_<slurm_array_job_id>
+```
+
+The launcher writes cluster logs to `results/slurm_logs/ant_halfcheetah_<slurm_job_id>.out` and `.err`.
+
+For this sweep the runtime path is:
+
+1. Generate or refresh the state-normalizer presets for `ant` and `half_cheetah`.
+2. Submit `scripts/pretrain_ant_halfcheetah_array.sh`, which launches one `(agent, env, seed)` per SLURM array task.
+3. Each run auto-loads `presets/state_normalizers/<env>.npz`, writes the resolved stats to `observation_normalizer.json`, then trains through `main_benchmark.py`.
+4. Re-run `main_benchmark.py --plot_only` on the saved benchmark directory after the array completes.
+
 ## CLI
 
 Public flags:
@@ -204,6 +234,24 @@ Default latent dimensions:
 
 Non-latent agents ignore the latent-dimension defaults.
 
+State-normalizer defaults:
+
+- `ant` and `half_cheetah` automatically load `presets/state_normalizers/<env>.npz`
+- image environments keep raw pixel observations unchanged
+
+CSF and METRA defaults now follow the paper-style online schedule:
+
+- `ant` and `half_cheetah`: 8 trajectories per round, 200-step horizon, 1600 environment steps per collection round, 50 gradient updates per round
+- `quadruped` and `humanoid`: 1600 environment steps per round, 200 gradient updates per round
+- `kitchen`: 400 environment steps per round, 100 gradient updates per round
+- `robobin`: 2000 environment steps per round, 100 gradient updates per round
+
+CSF and METRA network defaults:
+
+- `repr`, `pi`, and value/SF MLPs use width `1024`
+- the default stack is one hidden layer plus output
+- activations match the paper defaults: `relu` for representation/value networks and `tanh` for the actor
+
 ## Metrics
 
 Per-run evaluation logs:
@@ -239,6 +287,7 @@ Each benchmark directory contains:
 - `launcher_state.json`
 - `runs/<env>/<agent>/seed_<seed>/run_config.json`
 - `runs/<env>/<agent>/seed_<seed>/agent_config.json`
+- `runs/<env>/<agent>/seed_<seed>/observation_normalizer.json`
 - `runs/<env>/<agent>/seed_<seed>/train.csv`
 - `runs/<env>/<agent>/seed_<seed>/eval.csv`
 - `runs/<env>/<agent>/seed_<seed>/launcher.stdout.log`
@@ -247,6 +296,7 @@ Each benchmark directory contains:
 - `aggregate/final_metrics.csv`
 - `plots/<env>__coverage.png`
 - `plots/benchmark_grid.png`
+- `plots/state_coverage_vs_env_steps.png`
 
 SLURM submissions additionally materialize:
 
