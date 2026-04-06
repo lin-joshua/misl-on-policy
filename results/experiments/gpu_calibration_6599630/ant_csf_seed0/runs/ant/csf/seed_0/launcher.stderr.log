@@ -1,0 +1,149 @@
+  0%|          | 0/20000 [00:00<?, ?it/s]  2%|▏         | 340/20000 [00:00<00:05, 3396.34it/s]  3%|▎         | 680/20000 [00:00<00:05, 3382.28it/s]  5%|▌         | 1021/20000 [00:00<00:05, 3391.62it/s]  7%|▋         | 1366/20000 [00:00<00:05, 3406.87it/s]  9%|▊         | 1709/20000 [00:00<00:05, 3411.29it/s] 10%|█         | 2051/20000 [00:00<00:05, 3396.04it/s] 12%|█▏        | 2393/20000 [00:00<00:05, 3399.42it/s] 14%|█▎        | 2733/20000 [00:00<00:05, 3394.66it/s] 15%|█▌        | 3073/20000 [00:00<00:04, 3391.84it/s] 17%|█▋        | 3413/20000 [00:01<00:04, 3389.77it/s] 19%|█▉        | 3753/20000 [00:01<00:04, 3390.05it/s] 20%|██        | 4093/20000 [00:01<00:04, 3387.02it/s] 22%|██▏       | 4438/20000 [00:01<00:04, 3395.28it/s] 24%|██▍       | 4778/20000 [00:01<00:04, 3382.23it/s] 26%|██▌       | 5117/20000 [00:01<00:04, 3359.86it/s] 27%|██▋       | 5454/20000 [00:01<00:04, 3320.68it/s] 29%|██▉       | 5790/20000 [00:01<00:04, 3324.45it/s] 31%|███       | 6131/20000 [00:01<00:04, 3333.43it/s] 32%|███▏      | 6469/20000 [00:01<00:04, 3338.36it/s] 34%|███▍      | 6808/20000 [00:02<00:03, 3343.05it/s] 36%|███▌      | 7146/20000 [00:02<00:03, 3346.80it/s] 37%|███▋      | 7481/20000 [00:02<00:03, 3345.44it/s] 39%|███▉      | 7816/20000 [00:02<00:03, 3343.01it/s] 41%|████      | 8160/20000 [00:02<00:03, 3352.64it/s] 42%|████▏     | 8497/20000 [00:02<00:03, 3353.96it/s] 44%|████▍     | 8841/20000 [00:02<00:03, 3362.96it/s] 46%|████▌     | 9182/20000 [00:02<00:03, 3367.27it/s] 48%|████▊     | 9523/20000 [00:02<00:03, 3371.64it/s] 49%|████▉     | 9862/20000 [00:02<00:03, 3373.18it/s]E0405 21:14:08.363566 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.363622 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.379571 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.379599 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.379987 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.379998 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.380279 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.380288 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.380621 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.380630 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.380921 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.381463 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.382012 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.382029 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.382341 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.382349 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.382656 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.382665 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.382959 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.382967 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.383244 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.383252 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.383570 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.383577 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.383798 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.383804 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.384130 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.384139 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.384448 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.384455 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.384922 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.384934 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.385250 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.385258 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.385564 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.385571 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.385880 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.385886 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.386117 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.386123 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.386336 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.386343 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.386693 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.386702 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.387045 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.387052 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.387309 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.387315 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.387562 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.387568 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.387827 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.387834 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.388161 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.388169 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.388434 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.388441 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.388730 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.388736 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.389014 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.389021 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.389346 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.389356 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.389875 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.389890 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+E0405 21:14:08.390193 2248430 cuda_blas.cc:196] failed to create cublas handle: the resource allocation failed
+E0405 21:14:08.390201 2248430 cuda_blas.cc:199] Failure to initialize cublas may be due to OOM (cublas needs some free memory when you initialize it, and your deep-learning framework may have preallocated more than its fair share), or may be because this binary was not built with support for the GPU in your machine.
+W0405 21:14:09.069358 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:12.697734 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+E0405 21:14:16.823990 2249026 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.42 = f32[512,2]{1,0} fusion(add.2162, add.2210, self_network_params__modules_repr____value_net____Dense_4____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.42_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["128","8"]}],"num_ctas":1,"num_stages":3,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
+E0405 21:14:16.824083 2249026 xtile_compiler.cc:401] Computation: gemm_fusion_dot.42_computation.clone {
+  parameter_0.16 = f32[256,512]{1,0} parameter(0)
+  parameter_1.16 = f32[256,512]{1,0} parameter(1)
+  concatenate.67 = f32[512,512]{1,0} concatenate(parameter_0.16, parameter_1.16), dimensions={0}
+  parameter_2.15 = f32[512,2]{1,0} parameter(2)
+  ROOT dot.68 = f32[512,2]{1,0} dot(concatenate.67, parameter_2.15), lhs_contracting_dims={1}, rhs_contracting_dims={0}, backend_config={"sizes":["128"]}
+}
+W0405 21:14:17.986715 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:18.700885 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+ 49%|████▉     | 9862/20000 [00:20<00:03, 3373.18it/s]W0405 21:14:22.766282 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:23.359762 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:25.352665 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:25.822604 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:28.126802 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:29.090103 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+E0405 21:14:33.402514 2249026 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.50 = f32[2,512,2]{2,1,0} fusion(add.2112, add.2261, self_network_params__modules_sf____value_net____Dense_4____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.50_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["1","128","8"]}],"num_ctas":1,"num_stages":3,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
+E0405 21:14:33.402610 2249026 xtile_compiler.cc:401] Computation: gemm_fusion_dot.50_computation.clone {
+  parameter_0.11 = f32[2,256,512]{2,1,0} parameter(0)
+  parameter_1.11 = f32[2,256,512]{2,1,0} parameter(1)
+  concatenate.62 = f32[2,512,512]{2,1,0} concatenate(parameter_0.11, parameter_1.11), dimensions={1}
+  parameter_2.10 = f32[2,512,2]{2,1,0} parameter(2)
+  ROOT dot.63 = f32[2,512,2]{2,1,0} dot(concatenate.62, parameter_2.10), lhs_batch_dims={0}, lhs_contracting_dims={2}, rhs_batch_dims={0}, rhs_contracting_dims={1}, backend_config={"sizes":["128"]}
+}
+W0405 21:14:34.625857 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+E0405 21:14:36.167518 2249026 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.49 = f32[2,512,512]{2,1,0} fusion(add_any.6, add_any.127, self_network_params__modules_sf____value_net____Dense_3____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.49_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["1","64","32"]}],"num_ctas":1,"num_stages":4,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
+E0405 21:14:36.167598 2249026 xtile_compiler.cc:401] Computation: gemm_fusion_dot.49_computation.clone {
+  parameter_0.23 = f32[2,256,512]{2,1,0} parameter(0)
+  parameter_1.23 = f32[2,256,512]{2,1,0} parameter(1)
+  concatenate.68 = f32[2,512,512]{2,1,0} concatenate(parameter_0.23, parameter_1.23), dimensions={1}
+  parameter_2.20 = f32[2,512,512]{2,1,0} parameter(2)
+  ROOT dot.70 = f32[2,512,512]{2,1,0} dot(concatenate.68, parameter_2.20), lhs_batch_dims={0}, lhs_contracting_dims={2}, rhs_batch_dims={0}, rhs_contracting_dims={2}, backend_config={"sizes":["128"]}
+}
+W0405 21:14:38.567499 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:39.077560 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:42.711397 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+E0405 21:14:46.574901 2249026 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.33 = f32[512,8]{1,0} fusion(add.2057, add.2405, self_network_params__modules_actor____log_std_net____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.33_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["128","8"]}],"num_ctas":1,"num_stages":3,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
+E0405 21:14:46.574986 2249026 xtile_compiler.cc:401] Computation: gemm_fusion_dot.33_computation.clone {
+  parameter_0.4 = f32[256,512]{1,0} parameter(0)
+  parameter_1.4 = f32[256,512]{1,0} parameter(1)
+  concatenate.56 = f32[512,512]{1,0} concatenate(parameter_0.4, parameter_1.4), dimensions={0}
+  parameter_2.4 = f32[512,8]{1,0} parameter(2)
+  ROOT dot.57 = f32[512,8]{1,0} dot(concatenate.56, parameter_2.4), lhs_contracting_dims={1}, rhs_contracting_dims={0}, backend_config={"sizes":["128"]}
+}
+W0405 21:14:47.719777 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:49.253712 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:49.722112 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+E0405 21:14:51.354870 2249026 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.46 = f32[2,512,512]{2,1,0} fusion(add.2090, add.2239, self_network_params__modules_sf____value_net____Dense_2____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.46_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["1","64","32"]}],"num_ctas":1,"num_stages":4,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
+E0405 21:14:51.354953 2249026 xtile_compiler.cc:401] Computation: gemm_fusion_dot.46_computation.clone {
+  parameter_0.9 = f32[2,256,512]{2,1,0} parameter(0)
+  parameter_1.9 = f32[2,256,512]{2,1,0} parameter(1)
+  concatenate.60 = f32[2,512,512]{2,1,0} concatenate(parameter_0.9, parameter_1.9), dimensions={1}
+  parameter_2.8 = f32[2,512,512]{2,1,0} parameter(2)
+  ROOT dot.61 = f32[2,512,512]{2,1,0} dot(concatenate.60, parameter_2.8), lhs_batch_dims={0}, lhs_contracting_dims={2}, rhs_batch_dims={0}, rhs_contracting_dims={1}, backend_config={"sizes":["128"]}
+}
+W0405 21:14:53.926255 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+E0405 21:14:55.587205 2249026 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.44 = f32[2,512,512]{2,1,0} fusion(add.2079, add.2228, self_network_params__modules_sf____value_net____Dense_1____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.44_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["1","64","32"]}],"num_ctas":1,"num_stages":4,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
+E0405 21:14:55.587274 2249026 xtile_compiler.cc:401] Computation: gemm_fusion_dot.44_computation.clone {
+  parameter_0.8 = f32[2,256,512]{2,1,0} parameter(0)
+  parameter_1.8 = f32[2,256,512]{2,1,0} parameter(1)
+  concatenate.59 = f32[2,512,512]{2,1,0} concatenate(parameter_0.8, parameter_1.8), dimensions={1}
+  transpose.129 = f32[512,2,512]{2,1,0} transpose(concatenate.59), dimensions={1,0,2}
+  bitcast.391 = f32[2,512,512]{2,0,1} bitcast(transpose.129)
+  parameter_2.7 = f32[2,512,512]{2,1,0} parameter(2)
+  ROOT dot.60 = f32[2,512,512]{2,1,0} dot(bitcast.391, parameter_2.7), lhs_batch_dims={0}, lhs_contracting_dims={2}, rhs_batch_dims={0}, rhs_contracting_dims={1}, backend_config={"sizes":["128"]}
+}
+W0405 21:14:58.178617 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:58.717814 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:14:59.252966 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:02.837190 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:05.113699 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:07.880365 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:08.442985 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:09.503344 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:11.788843 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:12.690193 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:13.131691 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:15.645524 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:16.689389 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:18.658514 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning
+W0405 21:15:19.473452 2249026 autotuner.cc:601] No reference output found even though buffer checking was requested while autotuning

@@ -23,6 +23,11 @@ set -euo pipefail
 REPO_DIR="/scratch/gpfs/EHAZAN/jl5824/misl-in-jax"
 ARRAY_THROTTLE=8
 
+# Require CUDA-backed JAX rather than silently falling back to CPU.
+export JAX_PLATFORMS=cuda
+# Avoid grabbing most of GPU memory up front; this keeps cuBLAS initialization reliable.
+export XLA_PYTHON_CLIENT_PREALLOCATE=false
+
 AGENTS=(csf metra)
 ENVS=(ant half_cheetah quadruped humanoid kitchen robobin)
 SEEDS=(0 1 2)
@@ -49,6 +54,9 @@ fi
 
 BENCHMARK_DIR="${REPO_DIR}/results/experiments/defaults_${SLURM_ARRAY_JOB_ID}"
 mkdir -p "${BENCHMARK_DIR}"
+
+echo "Validating JAX GPU backend"
+uv run python scripts/require_jax_gpu.py
 
 if [[ "${TASK_ID}" == "0" ]]; then
   export BENCHMARK_DIR AGENTS_CSV ENVS_CSV SEEDS_CSV
