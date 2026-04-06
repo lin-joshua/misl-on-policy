@@ -1,4 +1,0 @@
-Benchmark directory: /scratch/gpfs/EHAZAN/jl5824/misl-in-jax/results/experiments/defaults_6593498
-After the array completes, collect results with:
-uv run python main_benchmark.py --plot_only --save_dir=/scratch/gpfs/EHAZAN/jl5824/misl-in-jax/results/experiments/defaults_6593498
-Running ant/csf/seed_0

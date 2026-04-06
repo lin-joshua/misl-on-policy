@@ -1,5 +1,0 @@
-env,agent,seed,wall_time_seconds,save_dir
-ant,csf,0,188,results/experiments/gpu_calibration4_6599782/ant_csf_seed0
-ant,metra,0,187,results/experiments/gpu_calibration4_6599782/ant_metra_seed0
-half_cheetah,csf,0,175,results/experiments/gpu_calibration4_6599782/half_cheetah_csf_seed0
-half_cheetah,metra,0,150,results/experiments/gpu_calibration4_6599782/half_cheetah_metra_seed0

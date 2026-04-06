@@ -1,2 +1,0 @@
-env,agent,metric,step,mean,std,num_seeds
-half_cheetah,csf,evaluation/pretraining.num_unique_states,20000,12.0,0.0,1

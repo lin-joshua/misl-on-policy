@@ -1,101 +1,0 @@
-  0%|          | 0/20000 [00:00<?, ?it/s]  5%|▌         | 1090/20000 [00:00<00:01, 10895.46it/s] 11%|█         | 2200/20000 [00:00<00:01, 10933.91it/s] 17%|█▋        | 3302/20000 [00:00<00:01, 10965.15it/s] 22%|██▏       | 4400/20000 [00:00<00:01, 10953.91it/s] 28%|██▊       | 5500/20000 [00:00<00:01, 10963.19it/s] 33%|███▎      | 6600/20000 [00:00<00:01, 10959.73it/s] 38%|███▊      | 7696/20000 [00:00<00:01, 10846.55it/s] 44%|████▍     | 8782/20000 [00:00<00:01, 10721.79it/s] 49%|████▉     | 9881/20000 [00:00<00:00, 10763.64it/s]E0405 21:26:34.110070 2550937 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.42 = f32[512,2]{1,0} fusion(add.2162, add.2210, self_network_params__modules_repr____value_net____Dense_4____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.42_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["128","8"]}],"num_ctas":1,"num_stages":3,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
-E0405 21:26:34.110205 2550937 xtile_compiler.cc:401] Computation: gemm_fusion_dot.42_computation.clone {
-  parameter_0.16 = f32[256,512]{1,0} parameter(0)
-  parameter_1.16 = f32[256,512]{1,0} parameter(1)
-  concatenate.67 = f32[512,512]{1,0} concatenate(parameter_0.16, parameter_1.16), dimensions={0}
-  parameter_2.15 = f32[512,2]{1,0} parameter(2)
-  ROOT dot.68 = f32[512,2]{1,0} dot(concatenate.67, parameter_2.15), lhs_contracting_dims={1}, rhs_contracting_dims={0}, backend_config={"sizes":["128"]}
-}
- 49%|████▉     | 9881/20000 [00:20<00:00, 10763.64it/s]E0405 21:26:50.575202 2550937 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.50 = f32[2,512,2]{2,1,0} fusion(add.2112, add.2261, self_network_params__modules_sf____value_net____Dense_4____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.50_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["1","128","8"]}],"num_ctas":1,"num_stages":3,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
-E0405 21:26:50.575299 2550937 xtile_compiler.cc:401] Computation: gemm_fusion_dot.50_computation.clone {
-  parameter_0.11 = f32[2,256,512]{2,1,0} parameter(0)
-  parameter_1.11 = f32[2,256,512]{2,1,0} parameter(1)
-  concatenate.62 = f32[2,512,512]{2,1,0} concatenate(parameter_0.11, parameter_1.11), dimensions={1}
-  parameter_2.10 = f32[2,512,2]{2,1,0} parameter(2)
-  ROOT dot.63 = f32[2,512,2]{2,1,0} dot(concatenate.62, parameter_2.10), lhs_batch_dims={0}, lhs_contracting_dims={2}, rhs_batch_dims={0}, rhs_contracting_dims={1}, backend_config={"sizes":["128"]}
-}
-E0405 21:26:53.535531 2550937 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.49 = f32[2,512,512]{2,1,0} fusion(add_any.6, add_any.127, self_network_params__modules_sf____value_net____Dense_3____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.49_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["1","64","32"]}],"num_ctas":1,"num_stages":4,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
-E0405 21:26:53.535615 2550937 xtile_compiler.cc:401] Computation: gemm_fusion_dot.49_computation.clone {
-  parameter_0.23 = f32[2,256,512]{2,1,0} parameter(0)
-  parameter_1.23 = f32[2,256,512]{2,1,0} parameter(1)
-  concatenate.68 = f32[2,512,512]{2,1,0} concatenate(parameter_0.23, parameter_1.23), dimensions={1}
-  parameter_2.20 = f32[2,512,512]{2,1,0} parameter(2)
-  ROOT dot.70 = f32[2,512,512]{2,1,0} dot(concatenate.68, parameter_2.20), lhs_batch_dims={0}, lhs_contracting_dims={2}, rhs_batch_dims={0}, rhs_contracting_dims={2}, backend_config={"sizes":["128"]}
-}
-E0405 21:27:01.879687 2550937 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.46 = f32[2,512,512]{2,1,0} fusion(add.2090, add.2239, self_network_params__modules_sf____value_net____Dense_2____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.46_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["1","64","32"]}],"num_ctas":1,"num_stages":4,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
-E0405 21:27:01.879778 2550937 xtile_compiler.cc:401] Computation: gemm_fusion_dot.46_computation.clone {
-  parameter_0.9 = f32[2,256,512]{2,1,0} parameter(0)
-  parameter_1.9 = f32[2,256,512]{2,1,0} parameter(1)
-  concatenate.60 = f32[2,512,512]{2,1,0} concatenate(parameter_0.9, parameter_1.9), dimensions={1}
-  parameter_2.8 = f32[2,512,512]{2,1,0} parameter(2)
-  ROOT dot.61 = f32[2,512,512]{2,1,0} dot(concatenate.60, parameter_2.8), lhs_batch_dims={0}, lhs_contracting_dims={2}, rhs_batch_dims={0}, rhs_contracting_dims={1}, backend_config={"sizes":["128"]}
-}
-E0405 21:27:06.191108 2550937 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.44 = f32[2,512,512]{2,1,0} fusion(add.2079, add.2228, self_network_params__modules_sf____value_net____Dense_1____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.44_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["1","64","32"]}],"num_ctas":1,"num_stages":4,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
-E0405 21:27:06.191190 2550937 xtile_compiler.cc:401] Computation: gemm_fusion_dot.44_computation.clone {
-  parameter_0.8 = f32[2,256,512]{2,1,0} parameter(0)
-  parameter_1.8 = f32[2,256,512]{2,1,0} parameter(1)
-  concatenate.59 = f32[2,512,512]{2,1,0} concatenate(parameter_0.8, parameter_1.8), dimensions={1}
-  transpose.129 = f32[512,2,512]{2,1,0} transpose(concatenate.59), dimensions={1,0,2}
-  bitcast.391 = f32[2,512,512]{2,0,1} bitcast(transpose.129)
-  parameter_2.7 = f32[2,512,512]{2,1,0} parameter(2)
-  ROOT dot.60 = f32[2,512,512]{2,1,0} dot(bitcast.391, parameter_2.7), lhs_batch_dims={0}, lhs_contracting_dims={2}, rhs_batch_dims={0}, rhs_contracting_dims={1}, backend_config={"sizes":["128"]}
-}
-E0405 21:27:22.428258 2550937 xtile_compiler.cc:399] Fusion: gemm_fusion_dot.33 = f32[512,6]{1,0} fusion(add.2057, add.2405, self_network_params__modules_actor____log_std_net____kernel__.1), kind=kCustom, calls=gemm_fusion_dot.33_computation.clone, backend_config={"operation_queue_id":"0","wait_on_operation_queues":[],"fusion_backend_config":{"kind":"__triton_nested_gemm_fusion","block_level_fusion_config":{"num_warps":"4","output_tiles":[{"sizes":["128","8"]}],"num_ctas":1,"num_stages":3,"is_tma_allowed":false,"is_warp_specialization_allowed":false}},"force_earliest_schedule":false,"reification_cost":[],"device_type":"DEVICE_TYPE_INVALID"}
-E0405 21:27:22.428351 2550937 xtile_compiler.cc:401] Computation: gemm_fusion_dot.33_computation.clone {
-  parameter_0.4 = f32[256,512]{1,0} parameter(0)
-  parameter_1.4 = f32[256,512]{1,0} parameter(1)
-  concatenate.56 = f32[512,512]{1,0} concatenate(parameter_0.4, parameter_1.4), dimensions={0}
-  parameter_2.4 = f32[512,6]{1,0} parameter(2)
-  ROOT dot.57 = f32[512,6]{1,0} dot(concatenate.56, parameter_2.4), lhs_contracting_dims={1}, rhs_contracting_dims={0}, backend_config={"sizes":["128"]}
-}
- 50%|█████     | 10000/20000 [01:27<02:21, 70.79it/s]   50%|█████     | 10001/20000 [01:39<02:42, 61.60it/s] 50%|█████     | 10002/20000 [01:50<03:05, 53.88it/s] 50%|█████     | 10029/20000 [01:50<03:04, 54.14it/s] 55%|█████▍    | 10945/20000 [01:55<02:25, 62.41it/s] 59%|█████▊    | 11731/20000 [01:58<01:57, 70.48it/s] 62%|██████▏   | 12411/20000 [02:01<01:37, 77.64it/s] 65%|██████▌   | 13004/20000 [02:03<01:23, 84.13it/s] 68%|██████▊   | 13523/20000 [02:05<01:11, 90.04it/s] 70%|██████▉   | 13980/20000 [02:06<01:03, 95.44it/s] 72%|███████▏  | 14385/20000 [02:08<00:55, 100.49it/s] 74%|███████▎  | 14744/20000 [02:09<00:49, 105.17it/s] 75%|███████▌  | 15064/20000 [02:10<00:45, 109.55it/s] 77%|███████▋  | 15350/20000 [02:12<00:40, 113.63it/s] 78%|███████▊  | 15607/20000 [02:12<00:37, 117.55it/s] 79%|███████▉  | 15838/20000 [02:13<00:34, 121.26it/s] 80%|████████  | 16047/20000 [02:14<00:31, 124.83it/s] 81%|████████  | 16236/20000 [02:15<00:29, 128.22it/s] 82%|████████▏ | 16407/20000 [02:15<00:27, 131.45it/s] 83%|████████▎ | 16563/20000 [02:16<00:25, 134.63it/s] 84%|████████▎ | 16705/20000 [02:17<00:23, 137.62it/s] 84%|████████▍ | 16835/20000 [02:17<00:22, 140.53it/s] 85%|████████▍ | 16954/20000 [02:17<00:21, 143.43it/s] 85%|████████▌ | 17063/20000 [02:18<00:20, 146.21it/s] 86%|████████▌ | 17164/20000 [02:18<00:19, 148.85it/s] 86%|████████▋ | 17257/20000 [02:19<00:18, 151.56it/s] 87%|████████▋ | 17343/20000 [02:19<00:17, 154.23it/s] 87%|████████▋ | 17423/20000 [02:19<00:16, 156.85it/s] 87%|████████▋ | 17498/20000 [02:20<00:15, 159.47it/s] 88%|████████▊ | 17568/20000 [02:20<00:15, 162.07it/s] 88%|████████▊ | 17634/20000 [02:20<00:14, 164.65it/s] 88%|████████▊ | 17696/20000 [02:20<00:13, 167.23it/s] 89%|████████▉ | 17754/20000 [02:20<00:13, 169.78it/s] 89%|████████▉ | 17809/20000 [02:21<00:12, 172.30it/s] 89%|████████▉ | 17861/20000 [02:21<00:12, 174.86it/s] 90%|████████▉ | 17911/20000 [02:21<00:11, 177.45it/s] 90%|████████▉ | 17959/20000 [02:21<00:11, 180.04it/s] 90%|█████████ | 18005/20000 [02:21<00:10, 182.62it/s] 90%|█████████ | 18049/20000 [02:22<00:10, 185.25it/s] 90%|█████████ | 18091/20000 [02:22<00:10, 187.51it/s] 91%|█████████ | 18131/20000 [02:22<00:09, 190.11it/s] 91%|█████████ | 18170/20000 [02:22<00:09, 192.75it/s] 91%|█████████ | 18208/20000 [02:22<00:09, 195.36it/s] 91%|█████████ | 18245/20000 [02:22<00:08, 197.58it/s] 91%|█████████▏| 18281/20000 [02:22<00:08, 200.30it/s] 92%|█████████▏| 18316/20000 [02:23<00:08, 203.02it/s] 92%|█████████▏| 18350/20000 [02:23<00:08, 205.72it/s] 92%|█████████▏| 18384/20000 [02:23<00:07, 208.49it/s] 92%|█████████▏| 18417/20000 [02:23<00:07, 211.13it/s] 92%|█████████▏| 18449/20000 [02:23<00:07, 213.84it/s] 92%|█████████▏| 18481/20000 [02:23<00:07, 216.57it/s] 93%|█████████▎| 18512/20000 [02:23<00:06, 219.21it/s] 93%|█████████▎| 18543/20000 [02:23<00:06, 221.87it/s] 93%|█████████▎| 18574/20000 [02:24<00:06, 224.52it/s] 93%|█████████▎| 18604/20000 [02:24<00:06, 226.93it/s] 93%|█████████▎| 18634/20000 [02:24<00:05, 228.16it/s] 93%|█████████▎| 18664/20000 [02:24<00:05, 230.70it/s] 93%|█████████▎| 18693/20000 [02:24<00:05, 231.71it/s] 94%|█████████▎| 18722/20000 [02:24<00:05, 234.13it/s] 94%|█████████▍| 18751/20000 [02:24<00:05, 236.47it/s] 94%|█████████▍| 18780/20000 [02:24<00:05, 238.78it/s] 94%|█████████▍| 18809/20000 [02:24<00:04, 240.82it/s] 94%|█████████▍| 18837/20000 [02:25<00:04, 242.96it/s] 94%|█████████▍| 18865/20000 [02:25<00:04, 244.96it/s] 94%|█████████▍| 18893/20000 [02:25<00:04, 246.85it/s] 95%|█████████▍| 18921/20000 [02:25<00:04, 248.66it/s] 95%|█████████▍| 18949/20000 [02:25<00:04, 250.40it/s] 95%|█████████▍| 18977/20000 [02:25<00:04, 252.02it/s] 95%|█████████▌| 19005/20000 [02:25<00:03, 253.32it/s] 95%|█████████▌| 19033/20000 [02:25<00:03, 254.83it/s] 95%|█████████▌| 19061/20000 [02:25<00:03, 256.20it/s] 95%|█████████▌| 19089/20000 [02:25<00:03, 257.44it/s] 96%|█████████▌| 19117/20000 [02:26<00:03, 258.48it/s] 96%|█████████▌| 19145/20000 [02:26<00:03, 259.52it/s] 96%|█████████▌| 19173/20000 [02:26<00:03, 260.44it/s] 96%|█████████▌| 19201/20000 [02:26<00:03, 261.04it/s] 96%|█████████▌| 19229/20000 [02:26<00:02, 262.04it/s] 96%|█████████▋| 19257/20000 [02:26<00:02, 262.87it/s] 96%|█████████▋| 19285/20000 [02:26<00:02, 263.61it/s] 97%|█████████▋| 19313/20000 [02:26<00:02, 264.20it/s] 97%|█████████▋| 19341/20000 [02:26<00:02, 264.82it/s] 97%|█████████▋| 19369/20000 [02:26<00:02, 265.35it/s] 97%|█████████▋| 19397/20000 [02:27<00:02, 265.87it/s] 97%|█████████▋| 19425/20000 [02:27<00:02, 266.03it/s] 97%|█████████▋| 19453/20000 [02:27<00:02, 266.53it/s] 97%|█████████▋| 19481/20000 [02:27<00:01, 266.87it/s] 98%|█████████▊| 19509/20000 [02:27<00:01, 267.20it/s] 98%|█████████▊| 19537/20000 [02:27<00:01, 267.47it/s] 98%|█████████▊| 19565/20000 [02:27<00:01, 267.80it/s] 98%|█████████▊| 19593/20000 [02:27<00:01, 268.04it/s] 98%|█████████▊| 19621/20000 [02:27<00:01, 268.04it/s] 98%|█████████▊| 19649/20000 [02:28<00:01, 268.29it/s] 98%|█████████▊| 19677/20000 [02:28<00:01, 268.49it/s] 99%|█████████▊| 19705/20000 [02:28<00:01, 268.67it/s] 99%|█████████▊| 19733/20000 [02:28<00:00, 268.79it/s] 99%|█████████▉| 19761/20000 [02:28<00:00, 268.93it/s] 99%|█████████▉| 19789/20000 [02:28<00:00, 269.02it/s] 99%|█████████▉| 19817/20000 [02:28<00:00, 268.86it/s] 99%|█████████▉| 19845/20000 [02:28<00:00, 269.11it/s] 99%|█████████▉| 19873/20000 [02:28<00:00, 269.22it/s]100%|█████████▉| 19901/20000 [02:28<00:00, 269.34it/s]100%|█████████▉| 19929/20000 [02:29<00:00, 266.66it/s]100%|█████████▉| 19956/20000 [02:29<00:00, 266.95it/s]100%|█████████▉| 19983/20000 [02:29<00:00, 267.16it/s]
-  0%|          | 0/48 [00:00<?, ?it/s][A
-  2%|▏         | 1/48 [00:00<00:30,  1.53it/s][A
-  4%|▍         | 2/48 [00:00<00:18,  2.50it/s][A
-  6%|▋         | 3/48 [00:01<00:14,  3.13it/s][A
-  8%|▊         | 4/48 [00:01<00:12,  3.55it/s][A
- 10%|█         | 5/48 [00:01<00:11,  3.77it/s][A
- 12%|█▎        | 6/48 [00:01<00:10,  3.99it/s][A
- 15%|█▍        | 7/48 [00:02<00:09,  4.14it/s][A
- 17%|█▋        | 8/48 [00:02<00:09,  4.24it/s][A
- 19%|█▉        | 9/48 [00:02<00:09,  4.33it/s][A
- 21%|██        | 10/48 [00:02<00:08,  4.38it/s][A
- 23%|██▎       | 11/48 [00:02<00:08,  4.42it/s][A
- 25%|██▌       | 12/48 [00:03<00:08,  4.45it/s][A
- 27%|██▋       | 13/48 [00:03<00:07,  4.47it/s][A
- 29%|██▉       | 14/48 [00:03<00:07,  4.48it/s][A
- 31%|███▏      | 15/48 [00:03<00:07,  4.42it/s][A
- 33%|███▎      | 16/48 [00:04<00:07,  4.45it/s][A
- 35%|███▌      | 17/48 [00:04<00:06,  4.46it/s][A
- 38%|███▊      | 18/48 [00:04<00:06,  4.47it/s][A
- 40%|███▉      | 19/48 [00:04<00:06,  4.49it/s][A
- 42%|████▏     | 20/48 [00:04<00:06,  4.50it/s][A
- 44%|████▍     | 21/48 [00:05<00:06,  4.44it/s][A
- 46%|████▌     | 22/48 [00:05<00:05,  4.40it/s][A
- 48%|████▊     | 23/48 [00:05<00:05,  4.43it/s][A
- 50%|█████     | 24/48 [00:05<00:05,  4.46it/s][A
- 52%|█████▏    | 25/48 [00:06<00:05,  4.48it/s][A
- 54%|█████▍    | 26/48 [00:06<00:04,  4.48it/s][A
- 56%|█████▋    | 27/48 [00:06<00:04,  4.49it/s][A
- 58%|█████▊    | 28/48 [00:06<00:04,  4.43it/s][A
- 60%|██████    | 29/48 [00:06<00:04,  4.40it/s][A
- 62%|██████▎   | 30/48 [00:07<00:04,  4.43it/s][A
- 65%|██████▍   | 31/48 [00:07<00:03,  4.45it/s][A
- 67%|██████▋   | 32/48 [00:07<00:03,  4.46it/s][A
- 69%|██████▉   | 33/48 [00:07<00:03,  4.48it/s][A
- 71%|███████   | 34/48 [00:08<00:03,  4.49it/s][A
- 73%|███████▎  | 35/48 [00:08<00:02,  4.43it/s][A
- 75%|███████▌  | 36/48 [00:08<00:02,  4.45it/s][A
- 77%|███████▋  | 37/48 [00:08<00:02,  4.41it/s][A
- 79%|███████▉  | 38/48 [00:08<00:02,  4.44it/s][A
- 81%|████████▏ | 39/48 [00:09<00:02,  4.45it/s][A
- 83%|████████▎ | 40/48 [00:09<00:01,  4.47it/s][A
- 85%|████████▌ | 41/48 [00:09<00:01,  4.48it/s][A
- 88%|████████▊ | 42/48 [00:09<00:01,  4.48it/s][A
- 90%|████████▉ | 43/48 [00:10<00:01,  4.49it/s][A
- 92%|█████████▏| 44/48 [00:10<00:00,  4.43it/s][A
- 94%|█████████▍| 45/48 [00:10<00:00,  4.46it/s][A100%|█████████▉| 19983/20000 [02:40<00:00, 267.16it/s]
- 96%|█████████▌| 46/48 [00:10<00:00,  4.47it/s][A
- 98%|█████████▊| 47/48 [00:10<00:00,  4.48it/s][A
-100%|██████████| 48/48 [00:11<00:00,  4.49it/s][A100%|██████████| 48/48 [00:11<00:00,  4.29it/s]
-100%|██████████| 20000/20000 [02:40<00:00, 21.98it/s] 100%|██████████| 20000/20000 [02:40<00:00, 124.59it/s]
