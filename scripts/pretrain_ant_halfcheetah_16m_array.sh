@@ -7,8 +7,7 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=1
 #SBATCH --gres=gpu:1
-#SBATCH --constraint=gpu80
-#SBATCH --time=10:00:00
+#SBATCH --time=06:00:00
 #SBATCH --account=eladgroup
 #SBATCH --partition=pli
 #SBATCH --chdir=/scratch/gpfs/EHAZAN/jl5824/misl-in-jax
@@ -16,7 +15,7 @@
 #SBATCH --error=results/slurm_logs/ant_halfcheetah_16m_%j.err
 #SBATCH --mail-user=jl5824@princeton.edu
 #SBATCH --mail-type=BEGIN,END,FAIL
-#SBATCH --array=0-3%8
+#SBATCH --array=0-11%8
 
 set -euo pipefail
 
@@ -34,7 +33,7 @@ export EGL_DEVICE_ID="${EGL_DEVICE_ID:-0}"
 
 AGENTS=(csf metra)
 ENVS=(ant half_cheetah)
-SEEDS=(0)
+SEEDS=(0 1 2)
 
 TRAIN_STEPS=16000000
 SEED_STEPS=10000
@@ -43,7 +42,7 @@ EVAL_EPISODES=48
 
 AGENTS_CSV="csf,metra"
 ENVS_CSV="ant,half_cheetah"
-SEEDS_CSV="0"
+SEEDS_CSV="0 1 2"
 
 NUM_AGENTS=${#AGENTS[@]}
 NUM_ENVS=${#ENVS[@]}
