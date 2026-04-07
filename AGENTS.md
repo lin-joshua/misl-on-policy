@@ -205,3 +205,4 @@ uv run python main_benchmark.py \
 - Prefer extending the benchmark registry over adding ad hoc CLI branches.
 - Keep the runnable surface benchmark-focused.
 - Preserve the standardized coverage info contract for any new benchmark env.
+- Ensure that all smoke/test runs generate results located in `results/test_runs/`. 
