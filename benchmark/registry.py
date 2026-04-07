@@ -60,6 +60,7 @@ ENV_SPECS = {
         primary_metric='evaluation/pretraining.num_unique_states',
         primary_label='Unique states',
         latent_dims={'csf': 2, 'metra': 16},
+        agent_overrides={'metra': {'discrete_latents': True}},
     ),
     'quadruped': EnvSpec(
         env_id='quadruped',
@@ -95,6 +96,7 @@ ENV_SPECS = {
         frame_stack=3,
         encoder='impala_small',
         latent_dims={'csf': 4, 'metra': 24},
+        agent_overrides={'metra': {'discrete_latents': True}},
         gradient_updates_per_round=100,
     ),
     'robobin': EnvSpec(

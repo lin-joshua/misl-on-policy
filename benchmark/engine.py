@@ -186,9 +186,10 @@ def run_single_experiment(run_config: RunConfig):
         return np.array(agent.sample_latents(1, seed=latent_rng).squeeze(0))
 
     latent = sample_episode_latent()
+    random_action_warmup = bool(config.get('random_action_warmup', not agent_class.uses_latents))
 
     for step in tqdm.tqdm(range(1, run_config.train_steps + 1), smoothing=0.1, dynamic_ncols=True):
-        if step < run_config.seed_steps:
+        if step < run_config.seed_steps and random_action_warmup:
             action = env.action_space.sample()
         else:
             expl_rng, action_rng = jax.random.split(expl_rng)

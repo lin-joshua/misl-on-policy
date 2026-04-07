@@ -137,10 +137,12 @@ class SACAgent(flax.struct.PyTreeNode):
     ):
         """Sample actions from the actor."""
         del latents
-        dist = self.network.select('actor')(observations, temperature=temperature)
-        actions = dist.sample(seed=seed)
-        actions = jnp.clip(actions, -1, 1)
-        return actions
+        scaled_temperature = jnp.maximum(jnp.asarray(temperature), 1e-6)
+        dist = self.network.select('actor')(observations, temperature=scaled_temperature)
+        sampled_actions = dist.sample(seed=seed)
+        mode_actions = dist.mode() if hasattr(dist, 'mode') else dist.mean()
+        actions = jnp.where(jnp.asarray(temperature) <= 0, mode_actions, sampled_actions)
+        return jnp.clip(actions, -1, 1)
 
     @classmethod
     def create(

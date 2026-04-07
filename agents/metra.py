@@ -1,4 +1,3 @@
-import copy
 from functools import partial
 from typing import Any
 
@@ -7,9 +6,35 @@ import jax
 import jax.numpy as jnp
 import ml_collections
 import optax
+
 from utils.encoders import GCEncoder, encoder_modules
-from utils.flax_utils import ModuleDict, TrainState, nonpytree_field
-from utils.networks import GCActor, GCValue, Value, LogParam
+from utils.flax_utils import TrainState, nonpytree_field
+from utils.networks import GCActor, GCValue, ScalarParam, Value
+
+
+def _freeze_config(config):
+    if hasattr(config, 'to_dict'):
+        return flax.core.freeze(config.to_dict())
+    return flax.core.freeze(dict(config))
+
+
+def _unit_normalize(x):
+    norms = jnp.linalg.norm(x, axis=-1, keepdims=True)
+    return x / jnp.maximum(norms, 1e-6)
+
+
+def _sample_or_mode(dist, seed, temperature):
+    sampled_actions = dist.sample(seed=seed)
+    mode_actions = dist.mode() if hasattr(dist, 'mode') else dist.mean()
+    return jnp.where(jnp.asarray(temperature) <= 0, mode_actions, sampled_actions)
+
+
+def _update_target_params(source_params, target_params, tau):
+    return jax.tree_util.tree_map(
+        lambda source, target: tau * source + (1.0 - tau) * target,
+        source_params,
+        target_params,
+    )
 
 
 class METRAAgent(flax.struct.PyTreeNode):
@@ -19,198 +44,230 @@ class METRAAgent(flax.struct.PyTreeNode):
     needs_next_actions = False
 
     rng: Any
-    network: Any
+    repr_state: TrainState
+    critic_state: TrainState
+    target_critic_params: Any
+    actor_state: TrainState
+    alpha_state: TrainState
+    dual_lam_state: TrainState
     config: Any = nonpytree_field()
 
-    def repr_loss(self, batch, grad_params):
-        """Compute the state representation loss."""
-        observations = batch['observations']
-        next_observations = batch['next_observations']
-        latents = batch['latents']
+    def _alpha(self):
+        return jnp.exp(self.alpha_state())
 
-        state_reprs = self.network.select('repr')(observations, params=grad_params)
-        next_state_reprs = self.network.select('repr')(next_observations, params=grad_params)
+    def _repr_outputs(self, observations, next_observations, repr_params=None):
+        cur_z = self.repr_state(observations, params=repr_params)
+        next_z = self.repr_state(next_observations, params=repr_params)
         if self.config['normalize_repr']:
-            state_reprs = state_reprs / jnp.linalg.norm(
-                state_reprs, axis=-1, keepdims=True) * jnp.sqrt(self.config['latent_dim'])
-            next_state_reprs = next_state_reprs / jnp.linalg.norm(
-                next_state_reprs, axis=-1, keepdims=True) * jnp.sqrt(self.config['latent_dim'])
+            cur_z = _unit_normalize(cur_z)
+            next_z = _unit_normalize(next_z)
+        target_z = cur_z if self.config['no_diff_in_rep'] else (next_z - cur_z)
+        return cur_z, next_z, target_z
 
-        logits = jnp.einsum('ik,jk->ij', next_state_reprs - state_reprs, latents)
-        inners = jnp.diag(logits)
-        log_sum_exps = jax.nn.logsumexp(logits, axis=-1)
+    def _intrinsic_rewards(self, batch, repr_params=None):
+        cur_z, next_z, target_z = self._repr_outputs(
+            batch['observations'],
+            batch['next_observations'],
+            repr_params=repr_params,
+        )
 
-        repr_loss = -(inners - self.config['logsumexp_coef'] * log_sum_exps).mean()
+        if self.config['discrete_latents']:
+            denom = max(self.config['latent_dim'] - 1, 1)
+            masks = (
+                (batch['latents'] - batch['latents'].mean(axis=1, keepdims=True))
+                * self.config['latent_dim']
+                / denom
+            )
+            rewards = jnp.sum(target_z * masks, axis=-1)
+        else:
+            rewards = jnp.sum(target_z * batch['latents'], axis=-1)
 
-        return repr_loss, {
-            'repr_loss': repr_loss,
-            'inner': inners.mean(),
-            'log_sum_exp': log_sum_exps.mean(),
+        cst_penalty = 1.0 - jnp.square(next_z - cur_z).sum(axis=-1)
+        cst_penalty = jnp.minimum(cst_penalty, self.config['dual_slack'])
+
+        info = {
+            'pure_reward_mean': rewards.mean(),
+            'pure_reward_std': rewards.std(),
+            'cst_penalty': cst_penalty.mean(),
+            'phi_diff_l2': jnp.square(next_z - cur_z).sum(axis=-1).mean(),
+            'phi_l2': jnp.square(cur_z).sum(axis=-1).mean(),
+        }
+        return rewards, cst_penalty, info
+
+    def repr_loss(self, batch, grad_params):
+        rewards, cst_penalty, info = self._intrinsic_rewards(batch, repr_params=grad_params)
+
+        if self.config['dual_reg']:
+            te_obj = rewards + jax.lax.stop_gradient(jnp.exp(self.dual_lam_state())) * cst_penalty
+            info['dual_lam'] = jnp.exp(self.dual_lam_state())
+        else:
+            te_obj = rewards
+            info['dual_lam'] = 0.0
+
+        loss = -te_obj.mean()
+        info.update(
+            {
+                'repr_loss': loss,
+                'te_obj': te_obj.mean(),
+            }
+        )
+        return loss, info
+
+    def dual_lam_loss(self, cst_penalty_mean, grad_params):
+        log_dual_lam = self.dual_lam_state(params=grad_params)
+        loss = log_dual_lam * cst_penalty_mean
+        return loss, {
+            'dual_lam_loss': loss,
+            'dual_lam': jnp.exp(log_dual_lam),
+            'log_dual_lam': log_dual_lam,
         }
 
     def critic_loss(self, batch, grad_params, rng):
-        """Compute the successor feature loss."""
-        rng, sample_rng = jax.random.split(rng)
+        rewards, _, reward_info = self._intrinsic_rewards(batch)
+        rewards = rewards * self.config['reward_scale']
+        masks = jnp.ones_like(batch['masks']) if self.config['turn_off_dones'] else batch['masks']
 
-        observations = batch['observations']
-        next_observations = batch['next_observations']
-        actions = batch['actions']
-        masks = batch['masks']
-        latents = batch['latents']
-
-        next_dist = self.network.select('actor')(
-            next_observations, latents, goal_encoded=True)
-        next_actions, next_log_probs = next_dist.sample_and_log_prob(
-            seed=sample_rng)
+        next_dist = self.actor_state(
+            batch['next_observations'],
+            batch['latents'],
+            goal_encoded=True,
+        )
+        next_actions, next_log_probs = next_dist.sample_and_log_prob(seed=rng)
         next_actions = jnp.clip(next_actions, -1, 1)
 
-        state_reprs = self.network.select('repr')(observations)
-        next_state_reprs = self.network.select('repr')(next_observations)
-        if self.config['normalize_repr']:
-            state_reprs = state_reprs / jnp.linalg.norm(state_reprs) * jnp.sqrt(self.config['latent_dim'])
-            next_state_reprs = next_state_reprs / jnp.linalg.norm(next_state_reprs) * jnp.sqrt(self.config['latent_dim'])
-
-        next_sf = self.network.select('target_critic')(
-            next_observations, latents, next_actions, goal_encoded=True)
-
-        next_qs = jnp.einsum('ijk,jk->ij', next_sf, latents)
-        if self.config['q_agg'] == 'min':
-            min_idxs = next_qs.argmin(axis=0)
-            next_sf = next_sf[jnp.arange(2), min_idxs]
-        elif self.config['q_agg'] == 'mean':
-            next_sf = next_sf.mean(axis=0)
-        else:
-            raise NotImplementedError
-
-        target_sf = (next_state_reprs - state_reprs) + self.config['discount'] * masks[..., None] * next_sf
-        if self.config['backup_entropy']:
-            # Add the entropy term to the target Q value.
-            target_sf = (
-                target_sf - self.config['discount'] * (masks * next_log_probs * self.network.select('alpha')())[..., None] * latents
-            )
-
-        sf = self.network.select('critic')(
-            observations, latents, actions,
-            goal_encoded=True, params=grad_params,
+        target_qs = self.critic_state.model_def.apply(
+            {'params': self.target_critic_params},
+            batch['next_observations'],
+            batch['latents'],
+            next_actions,
+            goal_encoded=True,
         )
-        critic_loss = jnp.square(sf - target_sf[None]).mean()
+        target_q = target_qs.min(axis=0)
+        target_q = rewards + self.config['discount'] * masks * (target_q - self._alpha() * next_log_probs)
 
-        # for logging
-        q = jnp.einsum('ijk,jk->ij', sf, latents)
+        critic_qs = self.critic_state(
+            batch['observations'],
+            batch['latents'],
+            batch['actions'],
+            goal_encoded=True,
+            params=grad_params,
+        )
+        loss = 0.5 * jnp.square(critic_qs - target_q[None]).mean()
 
-        return critic_loss, {
-            'critic_loss': critic_loss,
-            'q_mean': q.mean(),
-            'q_max': q.max(),
-            'q_min': q.min(),  # over ensembles and batch
-        }
+        info = dict(reward_info)
+        info.update(
+            {
+                'critic_loss': loss,
+                'q_mean': critic_qs.mean(),
+                'q_max': critic_qs.max(),
+                'q_min': critic_qs.min(),
+                'target_q_mean': target_q.mean(),
+            }
+        )
+        return loss, info
 
     def actor_loss(self, batch, grad_params, rng):
-        """Compute the actor loss (reparameterized policy gradients)."""
-        observations = batch['observations']
-        latents = batch['latents']
-
-        dist = self.network.select('actor')(
-            observations, latents, goal_encoded=True,
-            params=grad_params
+        dist = self.actor_state(
+            batch['observations'],
+            batch['latents'],
+            goal_encoded=True,
+            params=grad_params,
         )
         actions, log_probs = dist.sample_and_log_prob(seed=rng)
         actions = jnp.clip(actions, -1, 1)
 
-        # Actor loss.
-        sfs = self.network.select('critic')(observations, latents, actions, goal_encoded=True)
-        qs = jnp.einsum('ijk,jk->ij', sfs, latents)
-        if self.config['q_agg'] == 'min':
-            q = qs.min(axis=0)
-        elif self.config['q_agg'] == 'mean':
-            q = qs.mean(axis=0)
-        else:
-            raise NotImplementedError
+        critic_qs = self.critic_state(
+            batch['observations'],
+            batch['latents'],
+            actions,
+            goal_encoded=True,
+        )
+        q = critic_qs.min(axis=0)
+        alpha = self._alpha()
+        loss = (alpha * log_probs - q).mean()
 
-        q_loss = -q.mean()
-        if self.config['normalize_q_loss']:
-            lam = jax.lax.stop_gradient(1 / jnp.abs(q).mean())
-            q_loss = lam * q_loss
-
-        entropy_loss = (log_probs * self.network.select('alpha')()).mean()
-        actor_loss = entropy_loss + q_loss
-
-        # Entropy loss.
-        alpha = self.network.select('alpha')(params=grad_params)
-        entropy = -jax.lax.stop_gradient(log_probs).mean()
-        alpha_loss = (alpha * (entropy - self.config['target_entropy'])).mean()
-
-        total_loss = actor_loss + alpha_loss
-
-        if self.config['tanh_squash']:
-            action_std = dist._distribution.stddev()
-        else:
-            action_std = dist.stddev().mean()
-
-        return total_loss, {
-            'total_loss': total_loss,
-            'q_loss': q_loss,
-            'entropy_loss': entropy_loss,
-            'actor_loss': actor_loss,
-            'alpha_loss': alpha_loss,
+        return loss, {
+            'actor_loss': loss,
             'alpha': alpha,
             'entropy': -log_probs.mean(),
-            'std': action_std.mean(),
             'q': q.mean(),
+            'std': dist._distribution.stddev().mean() if self.config['tanh_squash'] else dist.stddev().mean(),
         }
-    
-    @jax.jit
-    def total_loss(self, batch, grad_params, rng=None):
-        """Compute the total loss."""
-        info = {}
-        rng = rng if rng is not None else self.rng
-        rng, critic_rng, actor_rng = jax.random.split(rng, 3)
 
-        repr_loss, repr_info = self.repr_loss(batch, grad_params)
-        for k, v in repr_info.items():
-            info[f'repr/{k}'] = v
+    def alpha_loss(self, batch, grad_params, rng):
+        dist = self.actor_state(batch['observations'], batch['latents'], goal_encoded=True)
+        _, log_probs = dist.sample_and_log_prob(seed=rng)
 
-        critic_loss, critic_info = self.critic_loss(batch, grad_params, critic_rng)
-        for k, v in critic_info.items():
-            info[f'critic/{k}'] = v
+        log_alpha = self.alpha_state(params=grad_params)
+        loss = -(log_alpha * jax.lax.stop_gradient(log_probs + self.config['target_entropy'])).mean()
 
-        actor_loss, actor_info = self.actor_loss(batch, grad_params, actor_rng)
-        for k, v in actor_info.items():
-            info[f'actor/{k}'] = v
-
-        loss = repr_loss + critic_loss + actor_loss
-
-        return loss, info
-
-    def target_update(self, network, module_name):
-        """Update the target network."""
-        new_target_params = jax.tree_util.tree_map(
-            lambda p, tp: p * self.config['tau'] + tp * (1 - self.config['tau']),
-            self.network.params[f'modules_{module_name}'],
-            self.network.params[f'modules_target_{module_name}'],
-        )
-        network.params[f'modules_target_{module_name}'] = new_target_params
+        return loss, {
+            'alpha_loss': loss,
+            'alpha': jnp.exp(log_alpha),
+            'log_alpha': log_alpha,
+            'entropy': -log_probs.mean(),
+        }
 
     @jax.jit
     def update(self, batch):
-        """Update the agent and return a new agent with information dictionary."""
         new_rng, rng = jax.random.split(self.rng)
+        repr_rng, critic_rng, actor_rng, alpha_rng = jax.random.split(rng, 4)
 
-        def loss_fn(grad_params):
-            return self.total_loss(batch, grad_params, rng=rng)
+        repr_state, repr_info = self.repr_state.apply_loss_fn(
+            loss_fn=lambda grad_params: self.repr_loss(batch, grad_params)
+        )
+        repr_agent = self.replace(repr_state=repr_state)
 
-        new_network, info = self.network.apply_loss_fn(loss_fn=loss_fn)
-        self.target_update(new_network, 'critic')
+        dual_lam_state = self.dual_lam_state
+        dual_info = {}
+        if self.config['dual_reg']:
+            dual_lam_state, dual_info = self.dual_lam_state.apply_loss_fn(
+                loss_fn=lambda grad_params: self.dual_lam_loss(repr_info['cst_penalty'], grad_params)
+            )
+            repr_agent = repr_agent.replace(dual_lam_state=dual_lam_state)
 
-        return self.replace(network=new_network, rng=new_rng), info
+        critic_state, critic_info = repr_agent.critic_state.apply_loss_fn(
+            loss_fn=lambda grad_params: repr_agent.critic_loss(batch, grad_params, critic_rng)
+        )
+        critic_agent = repr_agent.replace(critic_state=critic_state)
 
-    @partial(jax.jit, static_argnames=('batch_size', ))
+        actor_state, actor_info = critic_agent.actor_state.apply_loss_fn(
+            loss_fn=lambda grad_params: critic_agent.actor_loss(batch, grad_params, actor_rng)
+        )
+        actor_agent = critic_agent.replace(actor_state=actor_state)
+
+        alpha_state, alpha_info = actor_agent.alpha_state.apply_loss_fn(
+            loss_fn=lambda grad_params: actor_agent.alpha_loss(batch, grad_params, alpha_rng)
+        )
+
+        target_critic_params = _update_target_params(
+            critic_state.params,
+            self.target_critic_params,
+            self.config['tau'],
+        )
+
+        info = {}
+        info.update({f'repr/{key}': value for key, value in repr_info.items()})
+        info.update({f'dual/{key}': value for key, value in dual_info.items()})
+        info.update({f'critic/{key}': value for key, value in critic_info.items()})
+        info.update({f'actor/{key}': value for key, value in actor_info.items()})
+        info.update({f'alpha/{key}': value for key, value in alpha_info.items()})
+
+        return actor_agent.replace(
+            alpha_state=alpha_state,
+            dual_lam_state=dual_lam_state,
+            target_critic_params=target_critic_params,
+            rng=new_rng,
+        ), info
+
+    @partial(jax.jit, static_argnames=('batch_size',))
     def sample_latents(self, batch_size, seed):
-        latents = jax.random.normal(seed, shape=(batch_size, self.config['latent_dim']))
-        latents = latents / jnp.linalg.norm(
-            latents, axis=-1, keepdims=True) * jnp.sqrt(self.config['latent_dim'])
+        if self.config['discrete_latents']:
+            indices = jax.random.randint(seed, shape=(batch_size,), minval=0, maxval=self.config['latent_dim'])
+            return jax.nn.one_hot(indices, self.config['latent_dim'], dtype=jnp.float32)
 
-        return latents
+        latents = jax.random.normal(seed, shape=(batch_size, self.config['latent_dim']))
+        return _unit_normalize(latents)
 
     @jax.jit
     def sample_actions(
@@ -220,50 +277,36 @@ class METRAAgent(flax.struct.PyTreeNode):
         seed=None,
         temperature=1.0,
     ):
-        """Sample actions from the actor."""
-        dist = self.network.select('actor')(
-            observations, latents,
+        scaled_temperature = jnp.maximum(jnp.asarray(temperature), 1e-6)
+        dist = self.actor_state(
+            observations,
+            latents,
             goal_encoded=True,
-            temperature=temperature,
+            temperature=scaled_temperature,
         )
-        actions = dist.sample(seed=seed)
-        actions = jnp.clip(actions, -1, 1)
-        return actions
+        actions = _sample_or_mode(dist, seed=seed, temperature=temperature)
+        return jnp.clip(actions, -1, 1)
 
     @classmethod
-    def create(
-        cls,
-        seed,
-        example_batch,
-        config,
-    ):
-        """Create a new agent.
-
-        Args:
-            seed: Random seed.
-            example_batch: Example batch.
-            config: Configuration dictionary.
-        """
+    def create(cls, seed, example_batch, config):
         rng = jax.random.PRNGKey(seed)
-        rng, init_rng = jax.random.split(rng, 2)
+        rng, repr_rng, critic_rng, actor_rng, alpha_rng, dual_rng = jax.random.split(rng, 6)
 
         ex_observations = example_batch['observations']
         ex_actions = example_batch['actions']
+        ex_latents = jnp.zeros((ex_observations.shape[0], config['latent_dim']), dtype=jnp.float32)
         action_dim = ex_actions.shape[-1]
-        ex_latents = jnp.zeros((ex_observations.shape[0], config['latent_dim']))
 
         if config['target_entropy'] is None:
             config['target_entropy'] = -config['target_entropy_multiplier'] * action_dim
 
-        # Define encoders.
-        encoders = dict()
+        encoders = {}
         if config['encoder'] is not None:
             encoder_module = encoder_modules[config['encoder']]
             encoders['repr'] = encoder_module()
             encoders['critic'] = GCEncoder(state_encoder=encoder_module())
             encoders['actor'] = GCEncoder(state_encoder=encoder_module())
 
-        # state representation
         repr_def = Value(
             value_dim=config['latent_dim'],
             hidden_dims=config['repr_hidden_dims'],
@@ -272,18 +315,14 @@ class METRAAgent(flax.struct.PyTreeNode):
             encoder=encoders.get('repr'),
             activations=config['repr_activation'],
         )
-
-        # critic
         critic_def = GCValue(
-            value_dim=config['latent_dim'],
+            value_dim=1,
             hidden_dims=config['value_hidden_dims'],
             layer_norm=config['value_layer_norm'],
             num_ensembles=2,
             gc_encoder=encoders.get('critic'),
             activations=config['value_activation'],
         )
-
-        # actor
         actor_def = GCActor(
             hidden_dims=config['actor_hidden_dims'],
             action_dim=action_dim,
@@ -295,66 +334,70 @@ class METRAAgent(flax.struct.PyTreeNode):
             gc_encoder=encoders.get('actor'),
             activations=config['actor_activation'],
         )
+        alpha_def = ScalarParam(init_value=float(jnp.log(config['alpha_init'])))
+        dual_lam_def = ScalarParam(init_value=float(jnp.log(config['dual_lam'])))
 
-        # constraint coefficient
-        lam_def = LogParam()
+        tx = optax.adam(learning_rate=config['lr'])
+        repr_params = repr_def.init(repr_rng, ex_observations)['params']
+        repr_state = TrainState.create(repr_def, repr_params, tx=tx)
 
-        # entropy coefficient
-        alpha_def = LogParam()
+        critic_params = critic_def.init(critic_rng, ex_observations, ex_latents, ex_actions, True)['params']
+        critic_state = TrainState.create(critic_def, critic_params, tx=tx)
 
-        network_info = dict(
-            repr=(repr_def, (ex_observations, )),
-            critic=(critic_def, (ex_observations, ex_latents, ex_actions, True)),
-            target_critic=(copy.deepcopy(critic_def), (ex_observations, ex_latents, ex_actions, True)),
-            actor=(actor_def, (ex_observations, ex_latents, True)),
-            lam=(lam_def, ()),
-            alpha=(alpha_def, ()),
+        actor_params = actor_def.init(actor_rng, ex_observations, ex_latents, True)['params']
+        actor_state = TrainState.create(actor_def, actor_params, tx=tx)
+
+        alpha_params = alpha_def.init(alpha_rng)['params']
+        alpha_state = TrainState.create(alpha_def, alpha_params, tx=tx)
+
+        dual_lam_params = dual_lam_def.init(dual_rng)['params']
+        dual_lam_state = TrainState.create(dual_lam_def, dual_lam_params, tx=tx)
+
+        return cls(
+            rng=rng,
+            repr_state=repr_state,
+            critic_state=critic_state,
+            target_critic_params=critic_params,
+            actor_state=actor_state,
+            alpha_state=alpha_state,
+            dual_lam_state=dual_lam_state,
+            config=_freeze_config(config),
         )
-
-        networks = {k: v[0] for k, v in network_info.items()}
-        network_args = {k: v[1] for k, v in network_info.items()}
-
-        network_def = ModuleDict(networks)
-        network_tx = optax.adam(learning_rate=config['lr'])
-        network_params = network_def.init(init_rng, **network_args)['params']
-        network = TrainState.create(network_def, network_params, tx=network_tx)
-        
-        params = network_params
-        params['modules_target_critic'] = params['modules_critic']
-
-        return cls(rng, network=network, config=flax.core.FrozenDict(**config))
 
 
 def get_config():
-    config = ml_collections.ConfigDict(
+    return ml_collections.ConfigDict(
         dict(
-            # agent hyperparameters
-            agent_name='metra',  # Agent name.
-            lr=3e-4,  # Learning rate.
-            batch_size=256,  # Batch size.
-            repr_hidden_dims=(1024,),  # State representation network hidden dimensions.
-            value_hidden_dims=(1024,),  # Successor feature network hidden dimensions.
-            actor_hidden_dims=(1024,),  # Actor network hidden dimensions.
-            repr_layer_norm=True,  # Whether to use layer normalization for the state representations.
-            value_layer_norm=True,  # Whether to use layer normalization for the successor features.
-            actor_layer_norm=True,  # Whether to use layer normalization for the actor.
-            discount=0.99,  # Discount factor.
-            tau=0.005,  # Target network update rate.
-            tanh_squash=True,  # Whether to squash actions with tanh.
-            state_dependent_std=True,  # Whether to use state-dependent standard deviations for actor.
-            actor_fc_scale=0.01,  # Final layer initialization scale for actor.
-            normalize_repr=False,  # Whether to normalize the state representation.
-            latent_dim=2,  # Latent dimension.
-            q_agg='mean',  # Aggregation function for the Q values.
-            logsumexp_coef=1.0,  # Coefficient for the logsumexp term.
-            target_entropy=ml_collections.config_dict.placeholder(float),  # Target entropy (None for automatic tuning).
-            target_entropy_multiplier=0.5,  # Multiplier to dim(A) for target entropy.
-            backup_entropy=False,  # Whether to back up entropy in the critic loss.
-            normalize_q_loss=False,  # Whether to normalize the Q loss.
-            encoder=ml_collections.config_dict.placeholder(str),  # visual encoder name (None, 'impala_small', etc.)
-            repr_activation='relu',  # Activation for the state representation network.
-            value_activation='relu',  # Activation for the successor feature network.
-            actor_activation='tanh',  # Activation for the actor network.
+            agent_name='metra',
+            lr=1e-4,
+            batch_size=256,
+            repr_hidden_dims=(1024, 1024),
+            value_hidden_dims=(1024, 1024),
+            actor_hidden_dims=(1024, 1024),
+            repr_layer_norm=False,
+            value_layer_norm=False,
+            actor_layer_norm=False,
+            discount=0.99,
+            tau=0.005,
+            tanh_squash=True,
+            state_dependent_std=True,
+            actor_fc_scale=0.01,
+            alpha_init=0.01,
+            target_entropy=ml_collections.config_dict.placeholder(float),
+            target_entropy_multiplier=0.5,
+            reward_scale=1.0,
+            latent_dim=2,
+            discrete_latents=False,
+            dual_reg=True,
+            dual_lam=30.0,
+            dual_slack=1e-3,
+            normalize_repr=False,
+            no_diff_in_rep=False,
+            turn_off_dones=True,
+            random_action_warmup=False,
+            encoder=ml_collections.config_dict.placeholder(str),
+            repr_activation='relu',
+            value_activation='relu',
+            actor_activation='tanh',
         )
     )
-    return config

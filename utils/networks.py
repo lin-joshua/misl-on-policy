@@ -86,6 +86,16 @@ class LogParam(nn.Module):
         return jnp.exp(log_value)
 
 
+class ScalarParam(nn.Module):
+    """Raw scalar parameter module."""
+
+    init_value: float = 0.0
+
+    @nn.compact
+    def __call__(self):
+        return self.param('value', init_fn=lambda key: jnp.full((), self.init_value))
+
+
 class TransformedWithMode(distrax.Transformed):
     """Transformed distribution with mode calculation."""
 
