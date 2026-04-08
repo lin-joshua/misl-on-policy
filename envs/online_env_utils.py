@@ -1,5 +1,6 @@
 import os
 import platform
+from pathlib import Path
 
 import gymnasium
 import numpy as np
@@ -91,11 +92,24 @@ class CoordinateInfoWrapper(gymnasium.Wrapper):
         return observation, reward, terminated, truncated, info
 
 
+def _maybe_pin_nvidia_egl_vendor():
+    if os.environ.get('MUJOCO_GL') == 'egl' or os.environ.get('PYOPENGL_PLATFORM') == 'egl':
+        nvidia_egl_vendor = Path(
+            os.environ.get('NVIDIA_EGL_VENDOR_JSON', '/usr/share/glvnd/egl_vendor.d/10_nvidia.json')
+        )
+        if nvidia_egl_vendor.exists():
+            os.environ.setdefault('__EGL_VENDOR_LIBRARY_FILENAMES', str(nvidia_egl_vendor))
+
+
+_maybe_pin_nvidia_egl_vendor()
+
+
 def _configure_headless_mujoco():
     if platform.system() == 'Darwin':
         return
     os.environ.setdefault('MUJOCO_GL', 'egl')
     os.environ.setdefault('PYOPENGL_PLATFORM', 'egl')
+    _maybe_pin_nvidia_egl_vendor()
 
 
 def _extract_ant_coordinates(env, _observation, info):

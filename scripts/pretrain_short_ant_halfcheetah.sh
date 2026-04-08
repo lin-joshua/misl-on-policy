@@ -27,9 +27,15 @@ export JAX_PLATFORMS=cuda
 # Avoid grabbing most of GPU memory up front; this keeps cuBLAS initialization reliable.
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 # Use EGL for MuJoCo/DM Control image rendering on headless GPU nodes.
+# Pin GLVND to NVIDIA's EGL ICD when available so Mesa does not probe
+# inaccessible /dev/dri/card* render nodes and spam stderr.
 export MUJOCO_GL=egl
 export PYOPENGL_PLATFORM=egl
 export EGL_DEVICE_ID="${EGL_DEVICE_ID:-0}"
+NVIDIA_EGL_VENDOR_JSON="${NVIDIA_EGL_VENDOR_JSON:-/usr/share/glvnd/egl_vendor.d/10_nvidia.json}"
+if [[ -f "${NVIDIA_EGL_VENDOR_JSON}" ]]; then
+  export __EGL_VENDOR_LIBRARY_FILENAMES="${__EGL_VENDOR_LIBRARY_FILENAMES:-${NVIDIA_EGL_VENDOR_JSON}}"
+fi
 
 AGENTS=(csf metra)
 ENVS=(ant half_cheetah)
