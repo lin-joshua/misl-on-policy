@@ -124,7 +124,8 @@ uv run python main_benchmark.py \
   --eval_interval=1 \
   --eval_episodes=1 \
   --wandb \
-  --wandb_project=misl-benchmark
+  --wandb_project=misl-public \
+  --wandb_entity=alexa-princeton
 ```
 
 `wandb` logging is optional. CSV logs under each run directory remain the canonical inputs for aggregation and plotting.

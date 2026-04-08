@@ -6,6 +6,7 @@ from pathlib import Path
 import random
 import time
 
+import gymnasium
 import jax
 import numpy as np
 import tqdm
@@ -71,6 +72,55 @@ def _normalize_observation(observation_normalizer, observation):
     if observation_normalizer is None:
         return observation
     return observation_normalizer.normalize(observation)
+
+
+def _mutable_array(value):
+    array = np.array(value, copy=True)
+    if not array.flags.writeable:
+        array = array.copy()
+    return array
+
+
+def _mean_dict(dict_of_lists):
+    result = {}
+    for key, values in dict_of_lists.items():
+        if values:
+            result[key] = float(np.mean(np.asarray(values)))
+    return result
+
+
+def _unbatch_vector_info(info, worker_idx):
+    if not isinstance(info, dict):
+        return info[worker_idx] if isinstance(info, np.ndarray) and info.shape[:1] else info
+
+    unbatched = {}
+    for key, value in info.items():
+        if key.startswith('_'):
+            continue
+        mask = info.get(f'_{key}')
+        if mask is not None and not bool(np.asarray(mask)[worker_idx]):
+            continue
+        if isinstance(value, dict):
+            unbatched[key] = _unbatch_vector_info(value, worker_idx)
+        else:
+            value_array = np.asarray(value)
+            if value_array.shape[:1] and len(value_array) > worker_idx:
+                unbatched[key] = value[worker_idx]
+            else:
+                unbatched[key] = value
+    return unbatched
+
+
+def _get_vector_info_value(infos, key, worker_idx):
+    value = infos.get(key)
+    if value is None:
+        return None
+    mask = infos.get(f'_{key}')
+    if mask is not None and not bool(np.asarray(mask)[worker_idx]):
+        return None
+    if isinstance(value, dict):
+        return _unbatch_vector_info(value, worker_idx)
+    return value[worker_idx]
 
 
 def _maybe_load_observation_normalizer(env_id, env, run_dir: Path):
@@ -175,47 +225,31 @@ def run_single_experiment(run_config: RunConfig):
     first_time = time.time()
     last_time = time.time()
     expl_rng = jax.random.PRNGKey(run_config.seed)
-    expl_metrics = {}
+    expl_metrics_acc = {}
     update_info = None
 
-    def sample_episode_latent():
+    def sample_episode_latents(batch_size):
         nonlocal expl_rng
         if not agent.uses_latents:
             return None
         expl_rng, latent_rng = jax.random.split(expl_rng)
-        return np.array(agent.sample_latents(1, seed=latent_rng).squeeze(0))
+        return _mutable_array(agent.sample_latents(batch_size, seed=latent_rng))
 
-    latent = sample_episode_latent()
-    random_action_warmup = bool(config.get('random_action_warmup', not agent_class.uses_latents))
-
-    for step in tqdm.tqdm(range(1, run_config.train_steps + 1), smoothing=0.1, dynamic_ncols=True):
+    def sample_actions(observations, latents, step):
+        nonlocal expl_rng
         if step < run_config.seed_steps and random_action_warmup:
-            action = env.action_space.sample()
-        else:
-            expl_rng, action_rng = jax.random.split(expl_rng)
-            action = agent.sample_actions(observations=observation, latents=latent, seed=action_rng)
-        action = np.array(action)
+            if use_vector_env:
+                return np.asarray(collection_env.action_space.sample())
+            return np.asarray([collection_env.action_space.sample()])
+        expl_rng, action_rng = jax.random.split(expl_rng)
+        return np.asarray(agent.sample_actions(observations=observations, latents=latents, seed=action_rng))
 
-        next_raw_observation, reward, terminated, truncated, info = env.step(action)
-        next_observation = _normalize_observation(observation_normalizer, next_raw_observation)
-        transition = dict(
-            observations=observation,
-            actions=action,
-            rewards=reward,
-            masks=float(not terminated),
-            next_observations=next_observation,
-        )
-        if agent.uses_latents:
-            transition['latents'] = latent
-        replay_buffer.add_transition(transition)
-        observation = next_observation
+    def add_exploration_metrics(info):
+        for key, value in flatten_scalars(info).items():
+            expl_metrics_acc.setdefault(f'exploration/{key}', []).append(value)
 
-        if terminated or truncated:
-            expl_metrics = {f'exploration/{key}': value for key, value in flatten_scalars(info).items()}
-            reset_observation, _ = env.reset()
-            observation = _normalize_observation(observation_normalizer, reset_observation)
-            latent = sample_episode_latent()
-
+    def maybe_update_log_eval(step):
+        nonlocal agent, update_info, last_time
         training_steps_since_seed = step - run_config.seed_steps
         should_update = (
             replay_buffer.size >= max(run_config.seed_steps, config['batch_size'])
@@ -231,7 +265,8 @@ def run_single_experiment(run_config: RunConfig):
             train_metrics = {f'training/{key}': float(np.asarray(value)) for key, value in update_info.items()}
             train_metrics['time/epoch_time'] = (time.time() - last_time) / run_config.log_interval
             train_metrics['time/total_time'] = time.time() - first_time
-            train_metrics.update(expl_metrics)
+            train_metrics.update(_mean_dict(expl_metrics_acc))
+            expl_metrics_acc.clear()
             train_logger.log(train_metrics, step=step)
             last_time = time.time()
 
@@ -260,7 +295,128 @@ def run_single_experiment(run_config: RunConfig):
             )
             eval_logger.log(eval_metrics, step=step)
 
+    random_action_warmup = bool(config.get('random_action_warmup', not agent_class.uses_latents))
+
+    num_workers = max(1, int(env_spec.parallel_workers))
+    use_vector_env = num_workers > 1 and run_config.train_steps >= num_workers
+    if use_vector_env:
+        env_fns = [
+            (
+                lambda worker_idx=worker_idx: make_online_env(
+                    run_config.env_id,
+                    frame_stack=frame_stack,
+                    coord_rounding_decimals=run_config.coord_rounding_decimals,
+                    seed=run_config.seed + worker_idx,
+                )
+            )
+            for worker_idx in range(num_workers)
+        ]
+        collection_env = gymnasium.vector.SyncVectorEnv(
+            env_fns,
+            autoreset_mode=gymnasium.vector.AutoresetMode.SAME_STEP,
+        )
+        raw_observations, _ = collection_env.reset(seed=[run_config.seed + worker_idx for worker_idx in range(num_workers)])
+        observations = _normalize_observation(observation_normalizer, raw_observations)
+        latents = sample_episode_latents(num_workers)
+        serial_observations = np.asarray(observation)[None]
+        serial_latents = None
+    else:
+        collection_env = env
+        observations = np.asarray(observation)[None]
+        latents = sample_episode_latents(1)
+        serial_observations = None
+        serial_latents = None
+
+    step = 0
+    progress_bar = tqdm.tqdm(total=run_config.train_steps, smoothing=0.1, dynamic_ncols=True)
+    while step < run_config.train_steps:
+        if use_vector_env and run_config.train_steps - step >= num_workers:
+            vector_batch_start_step = step
+            actions = sample_actions(observations, latents, step + 1)
+            next_raw_observations, rewards, terminated, truncated, infos = collection_env.step(actions)
+            next_observations = _normalize_observation(observation_normalizer, next_raw_observations)
+            dones = np.logical_or(terminated, truncated)
+
+            for worker_idx in range(num_workers):
+                if step >= run_config.train_steps:
+                    break
+
+                final_observation = _get_vector_info_value(infos, 'final_observation', worker_idx)
+                if final_observation is None:
+                    final_observation = _get_vector_info_value(infos, 'final_obs', worker_idx)
+                if dones[worker_idx] and final_observation is not None:
+                    next_observation = _normalize_observation(observation_normalizer, final_observation)
+                else:
+                    next_observation = next_observations[worker_idx]
+
+                transition = dict(
+                    observations=observations[worker_idx],
+                    actions=np.asarray(actions[worker_idx]),
+                    rewards=float(np.asarray(rewards[worker_idx])),
+                    masks=float(not bool(terminated[worker_idx])),
+                    next_observations=next_observation,
+                )
+                if agent.uses_latents:
+                    transition['latents'] = np.asarray(latents[worker_idx])
+                replay_buffer.add_transition(transition)
+
+                if dones[worker_idx]:
+                    final_info = _get_vector_info_value(infos, 'final_info', worker_idx)
+                    add_exploration_metrics(final_info if final_info is not None else _unbatch_vector_info(infos, worker_idx))
+                    vector_steps_remaining = run_config.train_steps - (vector_batch_start_step + num_workers)
+                    if agent.uses_latents and vector_steps_remaining >= num_workers:
+                        latents[worker_idx] = sample_episode_latents(1).squeeze(0)
+
+                step += 1
+                progress_bar.update(1)
+                maybe_update_log_eval(step)
+
+            observations = next_observations
+        else:
+            if use_vector_env and serial_latents is None:
+                serial_latents = sample_episode_latents(1)
+            active_env = env if use_vector_env else collection_env
+            active_observations = serial_observations if use_vector_env else observations
+            active_latents = serial_latents if use_vector_env else latents
+            actions = sample_actions(active_observations, active_latents, step + 1)
+            action = np.asarray(actions[0])
+            next_raw_observation, reward, terminated, truncated, info = active_env.step(action)
+            next_observation = _normalize_observation(observation_normalizer, next_raw_observation)
+            transition = dict(
+                observations=active_observations[0],
+                actions=action,
+                rewards=reward,
+                masks=float(not terminated),
+                next_observations=next_observation,
+            )
+            if agent.uses_latents:
+                transition['latents'] = np.asarray(active_latents[0])
+            replay_buffer.add_transition(transition)
+
+            if terminated or truncated:
+                add_exploration_metrics(info)
+                reset_observation, _ = active_env.reset()
+                next_active_observations = _normalize_observation(observation_normalizer, reset_observation)[None]
+                next_active_latents = sample_episode_latents(1)
+            else:
+                next_active_observations = next_observation[None]
+                next_active_latents = active_latents
+
+            if use_vector_env:
+                serial_observations = next_active_observations
+                serial_latents = next_active_latents
+            else:
+                observations = next_active_observations
+                latents = next_active_latents
+
+            step += 1
+            progress_bar.update(1)
+            maybe_update_log_eval(step)
+
+    progress_bar.close()
     train_logger.close()
     eval_logger.close()
+    if collection_env is not env:
+        collection_env.close()
     env.close()
     eval_env.close()

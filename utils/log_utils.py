@@ -90,7 +90,7 @@ class WandbLogger:
             'mode': mode,
             'run_id': getattr(self.run, 'id', None),
             'run_name': getattr(self.run, 'name', name),
-            'run_url': self.run.get_url() if hasattr(self.run, 'get_url') else None,
+            'run_url': None if mode == 'offline' else getattr(self.run, 'url', None),
         }
         (run_dir / 'wandb_run.json').write_text(json.dumps(metadata, indent=2))
 

@@ -4,12 +4,12 @@
 #SBATCH --job-name=ant-halfcheetah-benchmark
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=1
+#SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=gpu80
 #SBATCH --time=00:30:00
-#SBATCH --account=eladgroup
-#SBATCH --partition=pli
+#SBATCH --account=ehazan
+#SBATCH --partition=ailab
 #SBATCH --chdir=/scratch/gpfs/EHAZAN/jl5824/misl-in-jax
 #SBATCH --output=results/slurm_logs/ant_halfcheetah_%j.out
 #SBATCH --error=results/slurm_logs/ant_halfcheetah_%j.err
@@ -33,16 +33,16 @@ export EGL_DEVICE_ID="${EGL_DEVICE_ID:-0}"
 
 AGENTS=(csf metra)
 ENVS=(ant half_cheetah)
-SEEDS=(0 1 2)
+SEEDS=(0)
 
-TRAIN_STEPS=1000000
+TRAIN_STEPS=800000
 SEED_STEPS=10000
 EVAL_INTERVAL=100000
 EVAL_EPISODES=48
 
 AGENTS_CSV="csf,metra"
 ENVS_CSV="ant,half_cheetah"
-SEEDS_CSV="0,1,2"
+SEEDS_CSV="0"
 
 NUM_AGENTS=${#AGENTS[@]}
 NUM_ENVS=${#ENVS[@]}
@@ -56,6 +56,12 @@ if (( TASK_ID < 0 || TASK_ID >= TOTAL_RUNS )); then
 fi
 
 BENCHMARK_DIR="${REPO_DIR}/results/experiments/ant_halfcheetah_${SLURM_ARRAY_JOB_ID}"
+WANDB_ENABLED="${WANDB_ENABLED:-1}"
+WANDB_PROJECT="${WANDB_PROJECT:-misl-public}"
+WANDB_ENTITY="${WANDB_ENTITY:-alexa-princeton}"
+WANDB_GROUP="${WANDB_GROUP:-$(basename "${BENCHMARK_DIR}")}"
+WANDB_TAGS="${WANDB_TAGS:-slurm,ant_halfcheetah}"
+WANDB_MODE="${WANDB_MODE:-offline}"
 mkdir -p "${BENCHMARK_DIR}"
 
 echo "Validating JAX GPU backend"
@@ -65,6 +71,7 @@ if [[ "${TASK_ID}" == "0" ]]; then
   export BENCHMARK_DIR AGENTS_CSV ENVS_CSV SEEDS_CSV
   export TRAIN_STEPS SEED_STEPS EVAL_INTERVAL EVAL_EPISODES ARRAY_THROTTLE
   export SLURM_ARRAY_JOB_ID SLURM_JOB_PARTITION SLURM_CPUS_PER_TASK
+  export WANDB_ENABLED WANDB_PROJECT WANDB_ENTITY WANDB_GROUP WANDB_TAGS WANDB_MODE
 
   uv run python - <<'PY'
 from __future__ import annotations
@@ -91,6 +98,14 @@ manifest = {
     'seed_steps': int(os.environ['SEED_STEPS']),
     'eval_interval': int(os.environ['EVAL_INTERVAL']),
     'eval_episodes': int(os.environ['EVAL_EPISODES']),
+    'wandb': {
+        'enabled': os.environ['WANDB_ENABLED'].lower() not in {'0', 'false', 'no', 'off'},
+        'project': os.environ['WANDB_PROJECT'],
+        'entity': os.environ['WANDB_ENTITY'] or None,
+        'group': os.environ['WANDB_GROUP'],
+        'tags': [tag.strip() for tag in os.environ['WANDB_TAGS'].split(',') if tag.strip()],
+        'mode': os.environ['WANDB_MODE'],
+    },
 }
 launchers.write_manifest(benchmark_dir, manifest)
 jobs = launchers.materialize_jobs(
@@ -102,6 +117,12 @@ jobs = launchers.materialize_jobs(
     seed_steps=manifest['seed_steps'],
     eval_interval=manifest['eval_interval'],
     eval_episodes=manifest['eval_episodes'],
+    wandb_enabled=manifest['wandb']['enabled'],
+    wandb_project=manifest['wandb']['project'],
+    wandb_entity=manifest['wandb']['entity'],
+    wandb_group=manifest['wandb']['group'],
+    wandb_mode=manifest['wandb']['mode'],
+    wandb_tags=tuple(manifest['wandb']['tags']),
 )
 
 job_matrix_path = benchmark_dir / launchers.JOB_MATRIX_NAME
@@ -141,6 +162,7 @@ RUN_DIR="${BENCHMARK_DIR}/runs/${ENV_ID}/${AGENT_ID}/seed_${SEED}"
 mkdir -p "${RUN_DIR}"
 
 export RUN_DIR AGENT_ID ENV_ID SEED TRAIN_STEPS SEED_STEPS EVAL_INTERVAL EVAL_EPISODES
+export WANDB_ENABLED WANDB_PROJECT WANDB_ENTITY WANDB_GROUP WANDB_TAGS WANDB_MODE
 RUN_CONFIG_PATH="$(
   uv run python - <<'PY'
 from __future__ import annotations
@@ -161,6 +183,13 @@ run_config = RunConfig(
     seed_steps=int(os.environ['SEED_STEPS']),
     eval_interval=int(os.environ['EVAL_INTERVAL']),
     eval_episodes=int(os.environ['EVAL_EPISODES']),
+    wandb_enabled=os.environ['WANDB_ENABLED'].lower() not in {'0', 'false', 'no', 'off'},
+    wandb_project=os.environ['WANDB_PROJECT'],
+    wandb_entity=os.environ['WANDB_ENTITY'] or None,
+    wandb_group=os.environ['WANDB_GROUP'],
+    wandb_name=f"{os.environ['ENV_ID']}-{os.environ['AGENT_ID']}-seed{os.environ['SEED']}",
+    wandb_tags=tuple(tag.strip() for tag in os.environ['WANDB_TAGS'].split(',') if tag.strip()),
+    wandb_mode=os.environ['WANDB_MODE'],
 )
 run_config_path = run_dir / 'run_config.request.json'
 run_config_path.write_text(json.dumps(run_config.__dict__, indent=2))
