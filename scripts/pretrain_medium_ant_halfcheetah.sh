@@ -1,7 +1,6 @@
 #!/bin/bash
 # One array task per (env, agent, seed) run lets SLURM schedule and retry the
 # jobs independently while keeping each run on a single GPU.
-# This launcher extends the locomotion sweep to 16M environment steps per run.
 #SBATCH --job-name=misl-medium
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
