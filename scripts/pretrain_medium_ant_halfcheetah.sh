@@ -6,7 +6,7 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
-#SBATCH --time=06:00:00
+#SBATCH --time=2:00:00
 #SBATCH --account=ehazan
 #SBATCH --partition=ailab
 #SBATCH --chdir=/scratch/gpfs/EHAZAN/jl5824/misl-in-jax

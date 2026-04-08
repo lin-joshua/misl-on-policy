@@ -7,7 +7,7 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=gpu80
-#SBATCH --time=00:30:00
+#SBATCH --time=01:30:00
 #SBATCH --account=ehazan
 #SBATCH --partition=ailab
 #SBATCH --chdir=/scratch/gpfs/EHAZAN/jl5824/misl-in-jax
