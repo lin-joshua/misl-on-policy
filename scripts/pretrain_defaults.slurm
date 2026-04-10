@@ -21,20 +21,23 @@ SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SO
 
 case "${USER_NETID}" in
   jl5824)
-    SUBMIT_ACCOUNT="ehazan"
-    SUBMIT_PARTITION="ailab"
+    SUBMIT_ACCOUNT="eladgroup"
+    SUBMIT_PARTITION="pli"
+    SUBMIT_QOS="pli-short"
     MAIL_NETID="jl5824"
     REPO_DIR="/scratch/gpfs/EHAZAN/jl5824/misl-in-jax"
     ;;
   aw1907)
     SUBMIT_ACCOUNT="knorman"
     SUBMIT_PARTITION=""
+    SUBMIT_QOS=""
     MAIL_NETID="aw1907"
     REPO_DIR="/scratch/gpfs/KNORMAN/aw1907/misl-in-jax"
     ;;
   *)
     SUBMIT_ACCOUNT="${SLURM_ACCOUNT:-}"
     SUBMIT_PARTITION="${SLURM_PARTITION:-}"
+    SUBMIT_QOS="${SLURM_QOS:-}"
     MAIL_NETID="${SLURM_MAIL_USER:-${USER_NETID}}"
     REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
     ;;
@@ -51,6 +54,9 @@ if [[ -z "${SLURM_JOB_ID:-}" && -z "${SLURM_ARRAY_JOB_ID:-}" ]]; then
   )
   if [[ -n "${SUBMIT_PARTITION}" ]]; then
     SBATCH_ARGS+=("--partition=${SUBMIT_PARTITION}")
+  fi
+  if [[ -n "${SUBMIT_QOS}" ]]; then
+    SBATCH_ARGS+=("--qos=${SUBMIT_QOS}")
   fi
   exec sbatch "${SBATCH_ARGS[@]}" "${SCRIPT_PATH}" "$@"
 fi
