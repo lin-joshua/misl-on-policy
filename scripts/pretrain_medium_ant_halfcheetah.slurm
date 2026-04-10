@@ -6,6 +6,7 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
+#SBATCH --constraint=gpu40
 #SBATCH --time=1:00:00
 #SBATCH --output=results/slurm_logs/medium_%A_%a.out
 #SBATCH --error=results/slurm_logs/medium_%A_%a.err
