@@ -66,6 +66,11 @@ class _FakeReplayBuffer:
         raise AssertionError(f'Warmup test should not sample replay batches, got batch_size={batch_size}.')
 
 
+class _FakeSamplingReplayBuffer(_FakeReplayBuffer):
+    def sample(self, batch_size):
+        return {'observations': np.zeros((batch_size, 2), dtype=np.float32)}
+
+
 class _FakeLatentAgent:
     uses_latents = True
     needs_next_actions = False
@@ -89,6 +94,27 @@ class _FakeLatentAgent:
     def update(self, batch):
         del batch
         return self, {}
+
+
+class _CountingAgent:
+    uses_latents = False
+    needs_next_actions = False
+    update_calls = 0
+
+    @classmethod
+    def create(cls, seed, example_batch, config):
+        del seed, example_batch, config
+        cls.update_calls = 0
+        return cls()
+
+    def sample_actions(self, observations, latents=None, seed=None, temperature=1.0):
+        del observations, latents, seed, temperature
+        return np.array([0.25], dtype=np.float32)
+
+    def update(self, batch):
+        del batch
+        type(self).update_calls += 1
+        return self, {'loss': np.array(1.0, dtype=np.float32)}
 
 
 class _ParallelFakeEnv(gymnasium.Env):
@@ -176,7 +202,7 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
                 mock.patch('benchmark.engine.make_online_env', side_effect=[train_env, eval_env]),
                 mock.patch.dict(
                     'benchmark.engine.ENV_SPECS',
-                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=1)},
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=1, vectorization_mode='sync')},
                     clear=False,
                 ),
                 mock.patch('benchmark.engine.build_agent_config', return_value={'batch_size': 256, 'latent_dim': 2, 'random_action_warmup': False}),
@@ -224,7 +250,7 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
                 mock.patch('benchmark.engine.make_online_env', side_effect=make_env),
                 mock.patch.dict(
                     'benchmark.engine.ENV_SPECS',
-                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=3)},
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=3, vectorization_mode='sync')},
                     clear=False,
                 ),
                 mock.patch('benchmark.engine.build_agent_config', return_value={'batch_size': 256, 'latent_dim': 2, 'random_action_warmup': False}),
@@ -245,6 +271,41 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
         np.testing.assert_array_equal(replay_buffer.transitions[0]['latents'], np.array([1.0, 0.0], dtype=np.float32))
         np.testing.assert_array_equal(replay_buffer.transitions[2]['latents'], np.array([1.0, 0.0], dtype=np.float32))
         np.testing.assert_array_equal(replay_buffer.transitions[3]['latents'], np.array([2.0, 0.0], dtype=np.float32))
+
+    def test_default_schedule_spreads_updates_before_full_collection_round(self):
+        train_env = _FakeEnv()
+        eval_env = _FakeEnv()
+        _FakeReplayBuffer.instances.clear()
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_config = RunConfig(
+                agent_id='sac',
+                env_id='ant',
+                seed=0,
+                run_dir=tmp_dir,
+                train_steps=64,
+                seed_steps=0,
+                eval_interval=100,
+                eval_episodes=0,
+            )
+
+            with (
+                mock.patch('benchmark.engine.make_online_env', side_effect=[train_env, eval_env]),
+                mock.patch.dict(
+                    'benchmark.engine.ENV_SPECS',
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=1, vectorization_mode='sync')},
+                    clear=False,
+                ),
+                mock.patch('benchmark.engine.build_agent_config', return_value={'batch_size': 1, 'random_action_warmup': False}),
+                mock.patch.dict('benchmark.engine.agent_classes', {'sac': _CountingAgent}, clear=False),
+                mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_FakeSamplingReplayBuffer.create),
+                mock.patch('benchmark.engine._maybe_load_observation_normalizer', return_value=None),
+                mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+            ):
+                run_single_experiment(run_config)
+
+        self.assertEqual(_CountingAgent.update_calls, 2)
 
 
 if __name__ == '__main__':

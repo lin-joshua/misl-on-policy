@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from functools import partial
 import json
 from pathlib import Path
 import random
@@ -12,7 +13,7 @@ import numpy as np
 import tqdm
 
 from agents import agents as agent_classes
-from benchmark.registry import ENV_SPECS, build_agent_config, get_collection_round_steps
+from benchmark.registry import ENV_SPECS, build_agent_config, get_updates_per_env_step
 from envs.online_env_utils import make_online_env
 from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten_scalars
@@ -43,6 +44,13 @@ class RunConfig:
     wandb_name: str | None = None
     wandb_tags: tuple[str, ...] = ()
     wandb_mode: str = 'online'
+
+
+@dataclass(frozen=True)
+class UpdateSchedule:
+    updates_per_step: float | None = None
+    train_interval: int | None = None
+    num_epochs: int = 1
 
 
 def _json_ready(value):
@@ -151,8 +159,48 @@ def _maybe_load_observation_normalizer(env_id, env, run_dir: Path):
 
 def _resolve_training_schedule(run_config: RunConfig, env_spec):
     if run_config.train_interval != 1 or run_config.num_epochs != 1:
-        return run_config.train_interval, run_config.num_epochs
-    return get_collection_round_steps(env_spec.env_id), env_spec.gradient_updates_per_round
+        return UpdateSchedule(train_interval=run_config.train_interval, num_epochs=run_config.num_epochs)
+    return UpdateSchedule(updates_per_step=get_updates_per_env_step(env_spec.env_id))
+
+
+def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed):
+    return partial(
+        make_online_env,
+        env_name=env_id,
+        frame_stack=frame_stack,
+        coord_rounding_decimals=coord_rounding_decimals,
+        seed=seed,
+    )
+
+
+def _make_vector_env(
+    env_id,
+    *,
+    frame_stack,
+    coord_rounding_decimals,
+    base_seed,
+    num_workers,
+    vectorization_mode,
+):
+    env_fns = [
+        _make_env_factory(
+            env_id,
+            frame_stack=frame_stack,
+            coord_rounding_decimals=coord_rounding_decimals,
+            seed=base_seed + worker_idx,
+        )
+        for worker_idx in range(num_workers)
+    ]
+
+    vector_kwargs = {
+        'copy': False,
+        'autoreset_mode': gymnasium.vector.AutoresetMode.SAME_STEP,
+    }
+    if vectorization_mode == 'async':
+        return gymnasium.vector.AsyncVectorEnv(env_fns, shared_memory=True, context='spawn', **vector_kwargs)
+    if vectorization_mode == 'sync':
+        return gymnasium.vector.SyncVectorEnv(env_fns, **vector_kwargs)
+    raise ValueError(f'Unsupported vectorization mode `{vectorization_mode}`.')
 
 
 def run_single_experiment(run_config: RunConfig):
@@ -171,18 +219,12 @@ def run_single_experiment(run_config: RunConfig):
         coord_rounding_decimals=run_config.coord_rounding_decimals,
         seed=run_config.seed,
     )
-    eval_env = make_online_env(
-        run_config.env_id,
-        frame_stack=frame_stack,
-        coord_rounding_decimals=run_config.coord_rounding_decimals,
-        seed=run_config.seed + 1,
-    )
 
     config = build_agent_config(run_config.agent_id, run_config.env_id)
     agent_class = agent_classes[run_config.agent_id]
     config = _finalize_agent_config(run_config.env_id, config, env)
     observation_normalizer = _maybe_load_observation_normalizer(run_config.env_id, env, run_dir)
-    train_interval, num_epochs = _resolve_training_schedule(run_config, env_spec)
+    update_schedule = _resolve_training_schedule(run_config, env_spec)
 
     initial_observation, _ = env.reset(seed=run_config.seed)
     observation = _normalize_observation(observation_normalizer, initial_observation)
@@ -227,6 +269,7 @@ def run_single_experiment(run_config: RunConfig):
     expl_rng = jax.random.PRNGKey(run_config.seed)
     expl_metrics_acc = {}
     update_info = None
+    update_budget = 0.0
 
     def sample_episode_latents(batch_size):
         nonlocal expl_rng
@@ -249,17 +292,24 @@ def run_single_experiment(run_config: RunConfig):
             expl_metrics_acc.setdefault(f'exploration/{key}', []).append(value)
 
     def maybe_update_log_eval(step):
-        nonlocal agent, update_info, last_time
+        nonlocal agent, update_info, last_time, update_budget
         training_steps_since_seed = step - run_config.seed_steps
-        should_update = (
+        can_update = (
             replay_buffer.size >= max(run_config.seed_steps, config['batch_size'])
             and training_steps_since_seed > 0
-            and training_steps_since_seed % train_interval == 0
         )
-        if should_update:
-            for _ in range(num_epochs):
-                batch = replay_buffer.sample(config['batch_size'])
-                agent, update_info = agent.update(batch)
+        num_updates = 0
+        if can_update:
+            if update_schedule.updates_per_step is not None:
+                update_budget += update_schedule.updates_per_step
+                num_updates = int(update_budget)
+                update_budget -= num_updates
+            elif training_steps_since_seed % update_schedule.train_interval == 0:
+                num_updates = update_schedule.num_epochs
+
+        for _ in range(num_updates):
+            batch = replay_buffer.sample(config['batch_size'])
+            agent, update_info = agent.update(batch)
 
         if step % run_config.log_interval == 0 and update_info is not None:
             train_metrics = {f'training/{key}': float(np.asarray(value)) for key, value in update_info.items()}
@@ -298,22 +348,35 @@ def run_single_experiment(run_config: RunConfig):
     random_action_warmup = bool(config.get('random_action_warmup', not agent_class.uses_latents))
 
     num_workers = max(1, int(env_spec.parallel_workers))
+    vectorization_mode = env_spec.vectorization_mode
     use_vector_env = num_workers > 1 and run_config.train_steps >= num_workers
+    eval_workers = min(run_config.eval_episodes, num_workers)
+    use_vector_eval = eval_workers > 1
+    if use_vector_eval:
+        eval_env = _make_vector_env(
+            run_config.env_id,
+            frame_stack=frame_stack,
+            coord_rounding_decimals=run_config.coord_rounding_decimals,
+            base_seed=run_config.seed + 1,
+            num_workers=eval_workers,
+            vectorization_mode=vectorization_mode,
+        )
+    else:
+        eval_env = make_online_env(
+            run_config.env_id,
+            frame_stack=frame_stack,
+            coord_rounding_decimals=run_config.coord_rounding_decimals,
+            seed=run_config.seed + 1,
+        )
+
     if use_vector_env:
-        env_fns = [
-            (
-                lambda worker_idx=worker_idx: make_online_env(
-                    run_config.env_id,
-                    frame_stack=frame_stack,
-                    coord_rounding_decimals=run_config.coord_rounding_decimals,
-                    seed=run_config.seed + worker_idx,
-                )
-            )
-            for worker_idx in range(num_workers)
-        ]
-        collection_env = gymnasium.vector.SyncVectorEnv(
-            env_fns,
-            autoreset_mode=gymnasium.vector.AutoresetMode.SAME_STEP,
+        collection_env = _make_vector_env(
+            run_config.env_id,
+            frame_stack=frame_stack,
+            coord_rounding_decimals=run_config.coord_rounding_decimals,
+            base_seed=run_config.seed,
+            num_workers=num_workers,
+            vectorization_mode=vectorization_mode,
         )
         raw_observations, _ = collection_env.reset(seed=[run_config.seed + worker_idx for worker_idx in range(num_workers)])
         observations = _normalize_observation(observation_normalizer, raw_observations)

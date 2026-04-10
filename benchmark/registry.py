@@ -30,6 +30,7 @@ class EnvSpec:
     trajectories_per_collection_round: int = 8
     gradient_updates_per_round: int = 50
     parallel_workers: int = 8
+    vectorization_mode: str = 'async'
 
 
 AGENT_SPECS = {
@@ -198,3 +199,8 @@ def build_agent_config(agent_id: str, env_id: str):
 def get_collection_round_steps(env_id: str) -> int:
     env_spec = ENV_SPECS[env_id]
     return env_spec.max_episode_steps * env_spec.trajectories_per_collection_round
+
+
+def get_updates_per_env_step(env_id: str) -> float:
+    env_spec = ENV_SPECS[env_id]
+    return env_spec.gradient_updates_per_round / get_collection_round_steps(env_id)

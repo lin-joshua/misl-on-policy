@@ -263,12 +263,14 @@ State-normalizer defaults:
 - `ant` and `half_cheetah` automatically load `presets/state_normalizers/<env>.npz`
 - image environments keep raw pixel observations unchanged
 
-CSF and METRA defaults now follow the paper-style online schedule:
+CSF and METRA defaults now follow the paper-style online update ratios, applied continuously during training rather than in one burst after each collection round:
 
-- `ant` and `half_cheetah`: 8 trajectories per round, 200-step horizon, 1600 environment steps per collection round, 50 gradient updates per round
+- `ant` and `half_cheetah`: 8 trajectories per round, 200-step horizon, 1600 environment steps per round, 50 gradient updates per round
 - `quadruped` and `humanoid`: 1600 environment steps per round, 200 gradient updates per round
 - `kitchen`: 400 environment steps per round, 100 gradient updates per round
 - `robobin`: 2000 environment steps per round, 100 gradient updates per round
+
+Benchmark collection/evaluation workers use Gymnasium's async vector backend by default when `parallel_workers > 1`.
 
 CSF and METRA network defaults:
 
