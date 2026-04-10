@@ -34,7 +34,7 @@ def build_parser():
     parser.add_argument('--slurm_account', default=None)
     parser.add_argument('--slurm_mem', default=None)
     parser.add_argument('--wandb', action='store_true')
-    parser.add_argument('--wandb_project', default='misl-public')
+    parser.add_argument('--wandb_project', default='misl-working')
     parser.add_argument('--wandb_entity', default='alexa-princeton')
     parser.add_argument('--wandb_group', default=None)
     parser.add_argument('--wandb_tags', default=None)

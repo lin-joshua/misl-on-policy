@@ -80,6 +80,11 @@ class WandbLogger:
             mode=mode,
             dir=str(run_dir),
             config=config,
+            settings=wandb.Settings(
+                start_method='thread',
+                _disable_stats=False,
+            ),
+            save_code=True,
         )
         metadata = {
             'project': project,

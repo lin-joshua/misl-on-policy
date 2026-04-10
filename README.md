@@ -124,7 +124,7 @@ uv run python main_benchmark.py \
   --eval_interval=1 \
   --eval_episodes=1 \
   --wandb \
-  --wandb_project=misl-public \
+  --wandb_project=misl-working \
   --wandb_entity=alexa-princeton
 ```
 
