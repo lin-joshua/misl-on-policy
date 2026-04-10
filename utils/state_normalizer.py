@@ -40,6 +40,84 @@ class PresetNormalizer:
         return (values * (self.std + self.epsilon) + self.mean).astype(np.float32)
 
 
+class RunningMeanStd:
+    def __init__(self, shape=(), epsilon: float = 1e-4):
+        self.mean = np.zeros(shape, dtype=np.float64)
+        self.var = np.ones(shape, dtype=np.float64)
+        self.count = float(epsilon)
+
+    def update(self, values):
+        values = np.asarray(values, dtype=np.float64)
+        if values.ndim == 0:
+            values = values.reshape(1)
+        batch_mean = np.mean(values, axis=0)
+        batch_var = np.var(values, axis=0)
+        batch_count = values.shape[0]
+        self._update_from_moments(batch_mean, batch_var, batch_count)
+
+    def _update_from_moments(self, batch_mean, batch_var, batch_count):
+        if batch_count == 0:
+            return
+        delta = batch_mean - self.mean
+        total_count = self.count + batch_count
+        new_mean = self.mean + delta * batch_count / total_count
+
+        m_a = self.var * self.count
+        m_b = batch_var * batch_count
+        correction = np.square(delta) * self.count * batch_count / total_count
+        new_var = (m_a + m_b + correction) / total_count
+
+        self.mean = new_mean
+        self.var = np.maximum(new_var, MIN_STD**2)
+        self.count = total_count
+
+    @property
+    def std(self):
+        return np.sqrt(self.var)
+
+
+class OnlineObservationNormalizer:
+    def __init__(self, shape, clip_value: float = 10.0, epsilon: float = EPSILON):
+        self.running_stats = RunningMeanStd(shape=shape)
+        self.clip_value = float(clip_value)
+        self.epsilon = float(epsilon)
+
+    def normalize(self, values, update: bool = False):
+        values = np.asarray(values, dtype=np.float32)
+        if update:
+            self.running_stats.update(values)
+        normalized = (values - self.running_stats.mean) / np.sqrt(self.running_stats.var + self.epsilon)
+        return np.clip(normalized, -self.clip_value, self.clip_value).astype(np.float32)
+
+    def to_dict(self):
+        return {
+            'mean': np.asarray(self.running_stats.mean, dtype=np.float32).tolist(),
+            'std': np.asarray(self.running_stats.std, dtype=np.float32).tolist(),
+            'count': float(self.running_stats.count),
+            'clip_value': self.clip_value,
+            'epsilon': self.epsilon,
+        }
+
+
+class OnlineRewardNormalizer:
+    def __init__(self, num_envs: int, gamma: float, clip_value: float = 10.0, epsilon: float = EPSILON):
+        self.return_stats = RunningMeanStd(shape=())
+        self.discount = float(gamma)
+        self.clip_value = float(clip_value)
+        self.epsilon = float(epsilon)
+        self.returns = np.zeros(int(num_envs), dtype=np.float64)
+
+    def normalize(self, rewards, dones):
+        rewards = np.asarray(rewards, dtype=np.float32)
+        dones = np.asarray(dones, dtype=np.float32)
+        self.returns = self.returns * self.discount * (1.0 - dones) + rewards
+        self.return_stats.update(self.returns)
+        normalized = rewards / np.sqrt(self.return_stats.var + self.epsilon)
+        normalized = np.clip(normalized, -self.clip_value, self.clip_value)
+        self.returns = self.returns * (1.0 - dones)
+        return normalized.astype(np.float32)
+
+
 def get_preset_path(env_id: str, preset_dir: str | Path | None = None) -> Path:
     root = PRESET_ROOT if preset_dir is None else Path(preset_dir)
     return root / f'{env_id}.npz'

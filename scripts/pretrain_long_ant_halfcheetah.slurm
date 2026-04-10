@@ -11,7 +11,7 @@
 #SBATCH --output=results/slurm_logs/long_%A_%a.out
 #SBATCH --error=results/slurm_logs/long_%A_%a.err
 #SBATCH --mail-type=BEGIN,END,FAIL
-#SBATCH --array=0-3%8
+#SBATCH --array=0-5%8
 
 set -euo pipefail
 
@@ -78,7 +78,7 @@ if [[ -f "${NVIDIA_EGL_VENDOR_JSON}" ]]; then
   export __EGL_VENDOR_LIBRARY_FILENAMES="${__EGL_VENDOR_LIBRARY_FILENAMES:-${NVIDIA_EGL_VENDOR_JSON}}"
 fi
 
-AGENTS=(csf metra)
+AGENTS=(csf metra ppo)
 ENVS=(ant half_cheetah)
 SEEDS=(0)
 
@@ -87,7 +87,7 @@ SEED_STEPS=10000
 EVAL_INTERVAL=100000
 EVAL_EPISODES=48
 
-AGENTS_CSV="csf,metra"
+AGENTS_CSV="csf,metra,ppo"
 ENVS_CSV="ant,half_cheetah"
 SEEDS_CSV="0"
 
@@ -245,6 +245,11 @@ PY
 )"
 
 echo "Running ${ENV_ID}/${AGENT_ID}/seed_${SEED}"
-uv run python main_benchmark.py \
+MAIN_SCRIPT="main_benchmark.py"
+if [[ "${AGENT_ID}" == "ppo" ]]; then
+  MAIN_SCRIPT="main_ppo.py"
+fi
+
+uv run python "${MAIN_SCRIPT}" \
   --_mode single_run \
   --_run_config_path="${RUN_CONFIG_PATH}"

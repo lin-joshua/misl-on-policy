@@ -180,6 +180,58 @@ class _VectorLatentAgent:
         return self, {}
 
 
+class _FailingReplayBuffer:
+    @classmethod
+    def create(cls, transition, size):
+        del transition, size
+        raise AssertionError('On-policy PPO should not create a replay buffer.')
+
+
+class _FakePPOAgent:
+    uses_latents = False
+    needs_next_actions = False
+    is_on_policy = True
+    sample_actions_and_values_shapes = []
+    update_batches = []
+
+    @classmethod
+    def create(cls, seed, example_batch, config):
+        del seed, example_batch, config
+        cls.sample_actions_and_values_shapes = []
+        cls.update_batches = []
+        return cls()
+
+    def sample_actions_and_values(self, observations, seed):
+        del seed
+        observations = np.asarray(observations, dtype=np.float32)
+        type(self).sample_actions_and_values_shapes.append(observations.shape)
+        batch_size = len(observations)
+        return (
+            np.full((batch_size, 1), 0.1, dtype=np.float32),
+            np.zeros(batch_size, dtype=np.float32),
+            np.zeros(batch_size, dtype=np.float32),
+        )
+
+    def get_values(self, observations):
+        return np.zeros(len(observations), dtype=np.float32)
+
+    def update(self, batch):
+        type(self).update_batches.append({key: np.array(value) for key, value in batch.items()})
+        return self, {
+            'loss': 1.0,
+            'policy_loss': 0.5,
+            'value_loss': 0.25,
+            'entropy': 0.0,
+            'old_approx_kl': 0.0,
+            'approx_kl': 0.0,
+            'clipfrac': 0.0,
+            'std': 0.1,
+            'explained_variance': 0.0,
+            'num_minibatches': 1.0,
+            'stopped_early': 0.0,
+        }
+
+
 class BenchmarkEngineWarmupTest(unittest.TestCase):
     def test_latent_agents_collect_policy_actions_during_seed_warmup(self):
         train_env = _FakeEnv()
@@ -306,6 +358,73 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
                 run_single_experiment(run_config)
 
         self.assertEqual(_CountingAgent.update_calls, 2)
+
+    def test_on_policy_agents_use_dedicated_rollout_path(self):
+        created_envs = []
+
+        def make_env(*args, **kwargs):
+            del args, kwargs
+            worker_id = len(created_envs)
+            env = _ParallelFakeEnv(worker_id=worker_id, terminate_every_step=True)
+            created_envs.append(env)
+            return env
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_config = RunConfig(
+                agent_id='ppo',
+                env_id='ant',
+                seed=0,
+                run_dir=tmp_dir,
+                train_steps=4,
+                seed_steps=0,
+                eval_interval=4,
+                eval_episodes=0,
+                log_interval=4,
+            )
+
+            with (
+                mock.patch('benchmark.engine.make_online_env', side_effect=make_env),
+                mock.patch.dict(
+                    'benchmark.engine.ENV_SPECS',
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=2, vectorization_mode='sync')},
+                    clear=False,
+                ),
+                mock.patch(
+                    'benchmark.engine.build_agent_config',
+                    return_value={
+                        'lr': 3e-4,
+                        'adam_eps': 1e-5,
+                        'actor_hidden_dims': (64, 64),
+                        'value_hidden_dims': (64, 64),
+                        'rollout_steps': 2,
+                        'num_envs': 2,
+                        'num_minibatches': 1,
+                        'update_epochs': 1,
+                        'anneal_lr': False,
+                        'discount': 0.99,
+                        'gae_lambda': 0.95,
+                        'clip_coef': 0.2,
+                        'clip_vloss': True,
+                        'ent_coef': 0.0,
+                        'vf_coef': 0.5,
+                        'max_grad_norm': 0.5,
+                        'normalize_advantages': True,
+                        'target_kl': None,
+                        'normalize_rewards': False,
+                    },
+                ),
+                mock.patch.dict('benchmark.engine.agent_classes', {'ppo': _FakePPOAgent}, clear=False),
+                mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_FailingReplayBuffer.create),
+                mock.patch('benchmark.engine._maybe_load_observation_normalizer', return_value=None),
+                mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+            ):
+                run_single_experiment(run_config)
+
+        self.assertEqual(_FakePPOAgent.sample_actions_and_values_shapes, [(2, 2), (2, 2)])
+        self.assertEqual(len(_FakePPOAgent.update_batches), 1)
+        self.assertEqual(_FakePPOAgent.update_batches[0]['observations'].shape, (4, 2))
+        self.assertEqual(_FakePPOAgent.update_batches[0]['actions'].shape, (4, 1))
 
 
 if __name__ == '__main__':

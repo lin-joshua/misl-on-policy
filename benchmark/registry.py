@@ -39,6 +39,7 @@ AGENT_SPECS = {
     'fql': AgentSpec('fql', 'FQL', 'agents.fql'),
     'ifql': AgentSpec('ifql', 'IFQL', 'agents.ifql'),
     'iql': AgentSpec('iql', 'IQL', 'agents.iql'),
+    'ppo': AgentSpec('ppo', 'PPO', 'agents.ppo'),
     'rebrac': AgentSpec('rebrac', 'ReBRAC', 'agents.rebrac'),
     'sac': AgentSpec('sac', 'SAC', 'agents.sac'),
 }
@@ -189,8 +190,15 @@ def build_agent_config(agent_id: str, env_id: str):
     apply_overrides(config, env_spec.agent_overrides.get(agent_id, {}))
 
     agent_class = agent_classes[agent_id]
+    if getattr(agent_class, 'is_on_policy', False) and env_spec.encoder is not None:
+        raise ValueError(
+            f'Agent `{agent_id}` currently supports only vector-observation environments, '
+            f'but `{env_id}` uses encoder `{env_spec.encoder}`.'
+        )
     if agent_class.uses_latents and 'latent_dim' in config and agent_id in env_spec.latent_dims:
         config['latent_dim'] = env_spec.latent_dims[agent_id]
+    if getattr(agent_class, 'is_on_policy', False) and 'num_envs' in config:
+        config['num_envs'] = env_spec.parallel_workers
     if 'encoder' in config:
         config['encoder'] = env_spec.encoder
     return config

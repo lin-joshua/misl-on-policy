@@ -22,6 +22,7 @@ Supported agents:
 - `fql`
 - `ifql`
 - `iql`
+- `ppo` (on-policy, currently for vector-observation MuJoCo environments such as `ant` and `half_cheetah`)
 - `rebrac`
 - `sac`
 
@@ -65,6 +66,14 @@ Run a subset of agents and environments:
 uv run python main_benchmark.py \
   --agents=csf,metra,fql \
   --envs=ant,humanoid,kitchen \
+  --seeds=0,1,2
+```
+
+Run PPO on the MuJoCo state environments with the dedicated on-policy runner:
+
+```bash
+uv run python main_ppo.py \
+  --envs=ant,half_cheetah \
   --seeds=0,1,2
 ```
 
@@ -182,6 +191,8 @@ uv run python utils/precompute_state_normalizer_presets.py \
   --overwrite
 sbatch scripts/pretrain_ant_halfcheetah_array.sh
 ```
+
+The short/medium/long Ant/HalfCheetah SLURM launchers now dispatch PPO runs through `main_ppo.py` and keep the off-policy agents on `main_benchmark.py`.
 
 The dedicated launcher is GPU-only. It exports `JAX_PLATFORMS=cuda`, uses EGL for headless MuJoCo rendering, and exits immediately if JAX does not see a GPU backend.
 

@@ -11,7 +11,15 @@ class BenchmarkRegistryTest(unittest.TestCase):
         )
 
     def test_agent_resolution(self):
-        self.assertEqual(resolve_agents('csf,metra,sac'), ['csf', 'metra', 'sac'])
+        self.assertEqual(resolve_agents('csf,metra,sac,ppo'), ['csf', 'metra', 'sac', 'ppo'])
+
+    def test_ppo_uses_parallel_worker_count_on_vector_envs(self):
+        config = build_agent_config('ppo', 'ant')
+        self.assertEqual(config['num_envs'], 8)
+
+    def test_ppo_rejects_image_observation_envs(self):
+        with self.assertRaises(ValueError):
+            build_agent_config('ppo', 'humanoid')
 
     def test_paper_latent_dimensions(self):
         self.assertEqual(build_agent_config('csf', 'humanoid')['latent_dim'], 8)

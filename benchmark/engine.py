@@ -19,7 +19,7 @@ from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten_scalars
 from utils.log_utils import CompositeLogger, CsvLogger, WandbLogger
 from utils.pretraining_metrics import compute_pretraining_metrics
-from utils.state_normalizer import load_normalizer_preset, should_normalize_observations
+from utils.state_normalizer import OnlineRewardNormalizer, load_normalizer_preset, should_normalize_observations
 
 
 @dataclass
@@ -203,6 +203,222 @@ def _make_vector_env(
     raise ValueError(f'Unsupported vectorization mode `{vectorization_mode}`.')
 
 
+def _resolve_on_policy_num_envs(requested_num_envs: int, train_steps: int) -> int:
+    max_num_envs = max(1, min(int(requested_num_envs), int(train_steps)))
+    for candidate in range(max_num_envs, 0, -1):
+        if train_steps % candidate == 0:
+            return candidate
+    return 1
+
+
+def _estimate_total_minibatch_updates(train_steps: int, config) -> int:
+    steps_per_rollout = max(1, int(config['num_envs']) * int(config['rollout_steps']))
+    total_rollouts = max(1, int(np.ceil(train_steps / steps_per_rollout)))
+    return total_rollouts * int(config['update_epochs']) * int(config['num_minibatches'])
+
+
+def _log_eval_metrics(run_config: RunConfig, agent, eval_env, eval_logger, observation_normalizer, step: int):
+    eval_metrics = {}
+    eval_info, trajs, _ = evaluate(
+        agent=agent,
+        env=eval_env,
+        render_env=None,
+        num_eval_episodes=run_config.eval_episodes,
+        num_video_episodes=0,
+        eval_temperature=run_config.eval_temperature,
+        observation_normalizer=observation_normalizer,
+    )
+    eval_metrics.update({f'evaluation/{key}': value for key, value in eval_info.items()})
+    eval_metrics.update(
+        {
+            f'evaluation/{key}': value
+            for key, value in compute_pretraining_metrics(
+                trajs,
+                env_name=run_config.env_id,
+                coord_rounding_decimals=run_config.coord_rounding_decimals,
+            ).items()
+        }
+    )
+    eval_logger.log(eval_metrics, step=step)
+
+
+def _run_on_policy_experiment(
+    *,
+    run_config: RunConfig,
+    env_spec,
+    env,
+    eval_env,
+    agent,
+    config,
+    observation_normalizer,
+    train_logger,
+    eval_logger,
+):
+    num_envs = int(config['num_envs'])
+    rollout_steps = int(config['rollout_steps'])
+    reward_normalizer = None
+    if config.get('normalize_rewards', True):
+        reward_normalizer = OnlineRewardNormalizer(
+            num_envs=num_envs,
+            gamma=float(config['discount']),
+            clip_value=float(config.get('clip_rewards', 10.0)),
+        )
+
+    collection_env = _make_vector_env(
+        run_config.env_id,
+        frame_stack=env_spec.frame_stack,
+        coord_rounding_decimals=run_config.coord_rounding_decimals,
+        base_seed=run_config.seed,
+        num_workers=num_envs,
+        vectorization_mode=env_spec.vectorization_mode,
+    )
+    action_space = getattr(collection_env, 'single_action_space', env.action_space)
+    raw_observations, _ = collection_env.reset(seed=[run_config.seed + worker_idx for worker_idx in range(num_envs)])
+    observations = _normalize_observation(observation_normalizer, raw_observations)
+    next_dones = np.zeros(num_envs, dtype=np.float32)
+
+    progress_bar = tqdm.tqdm(total=run_config.train_steps, smoothing=0.1, dynamic_ncols=True)
+    expl_rng = jax.random.PRNGKey(run_config.seed)
+    first_time = time.time()
+    last_time = time.time()
+    expl_metrics_acc = {}
+    global_step = 0
+    completed_updates = 0
+    next_log_step = run_config.log_interval
+    next_eval_step = run_config.eval_interval
+    total_rollouts = max(1, int(np.ceil(run_config.train_steps / max(1, num_envs * rollout_steps))))
+
+    def add_exploration_metrics(info):
+        for key, value in flatten_scalars(info).items():
+            expl_metrics_acc.setdefault(f'exploration/{key}', []).append(value)
+
+    try:
+        while global_step < run_config.train_steps:
+            remaining_steps = run_config.train_steps - global_step
+            current_rollout_steps = min(rollout_steps, remaining_steps // num_envs)
+            if current_rollout_steps <= 0:
+                break
+
+            obs_buffer = np.zeros((current_rollout_steps, num_envs, *observations.shape[1:]), dtype=np.float32)
+            actions_buffer = np.zeros((current_rollout_steps, num_envs, action_space.shape[-1]), dtype=np.float32)
+            log_probs_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+            rewards_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+            dones_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+            values_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+
+            for rollout_step in range(current_rollout_steps):
+                obs_buffer[rollout_step] = observations
+                dones_buffer[rollout_step] = next_dones
+
+                expl_rng, action_rng = jax.random.split(expl_rng)
+                actions, log_probs, values = agent.sample_actions_and_values(observations, seed=action_rng)
+                raw_actions = np.asarray(actions, dtype=np.float32)
+                env_actions = np.clip(raw_actions, action_space.low, action_space.high)
+
+                actions_buffer[rollout_step] = raw_actions
+                log_probs_buffer[rollout_step] = np.asarray(log_probs, dtype=np.float32)
+                values_buffer[rollout_step] = np.asarray(values, dtype=np.float32)
+
+                next_raw_observations, rewards, terminated, truncated, infos = collection_env.step(env_actions)
+                next_dones = np.logical_or(terminated, truncated).astype(np.float32)
+                rewards = np.asarray(rewards, dtype=np.float32)
+                if reward_normalizer is not None:
+                    rewards = reward_normalizer.normalize(rewards, next_dones)
+                rewards_buffer[rollout_step] = rewards
+
+                for worker_idx in range(num_envs):
+                    if not next_dones[worker_idx]:
+                        continue
+                    final_info = _get_vector_info_value(infos, 'final_info', worker_idx)
+                    add_exploration_metrics(final_info if final_info is not None else _unbatch_vector_info(infos, worker_idx))
+
+                observations = _normalize_observation(observation_normalizer, next_raw_observations)
+                global_step += num_envs
+                progress_bar.update(num_envs)
+
+            next_values = np.asarray(agent.get_values(observations), dtype=np.float32)
+            advantages = np.zeros_like(rewards_buffer, dtype=np.float32)
+            last_gae_lam = np.zeros(num_envs, dtype=np.float32)
+            for rollout_step in reversed(range(current_rollout_steps)):
+                if rollout_step == current_rollout_steps - 1:
+                    next_non_terminal = 1.0 - next_dones
+                    next_value = next_values
+                else:
+                    next_non_terminal = 1.0 - dones_buffer[rollout_step + 1]
+                    next_value = values_buffer[rollout_step + 1]
+
+                delta = (
+                    rewards_buffer[rollout_step]
+                    + float(config['discount']) * next_value * next_non_terminal
+                    - values_buffer[rollout_step]
+                )
+                last_gae_lam = (
+                    delta
+                    + float(config['discount'])
+                    * float(config['gae_lambda'])
+                    * next_non_terminal
+                    * last_gae_lam
+                )
+                advantages[rollout_step] = last_gae_lam
+
+            returns = advantages + values_buffer
+            batch = {
+                'observations': obs_buffer.reshape((-1, *obs_buffer.shape[2:])),
+                'actions': actions_buffer.reshape((-1, actions_buffer.shape[-1])),
+                'log_probs': log_probs_buffer.reshape(-1),
+                'advantages': advantages.reshape(-1),
+                'returns': returns.reshape(-1),
+                'values': values_buffer.reshape(-1),
+            }
+            agent, update_info = agent.update(batch)
+            completed_updates += 1
+
+            if global_step >= next_log_step:
+                learning_rate = float(config['lr'])
+                if config.get('anneal_lr', True):
+                    frac = 1.0 - ((completed_updates - 1) / max(total_rollouts, 1))
+                    learning_rate = max(0.0, learning_rate * frac)
+
+                train_metrics = {f'training/{key}': float(np.asarray(value)) for key, value in update_info.items()}
+                train_metrics.update(
+                    {
+                        'losses/value_loss': float(np.asarray(update_info.get('value_loss', 0.0))),
+                        'losses/policy_loss': float(np.asarray(update_info.get('policy_loss', 0.0))),
+                        'losses/entropy': float(np.asarray(update_info.get('entropy', 0.0))),
+                        'losses/old_approx_kl': float(np.asarray(update_info.get('old_approx_kl', 0.0))),
+                        'losses/approx_kl': float(np.asarray(update_info.get('approx_kl', 0.0))),
+                        'losses/clipfrac': float(np.asarray(update_info.get('clipfrac', 0.0))),
+                        'losses/explained_variance': float(np.asarray(update_info.get('explained_variance', 0.0))),
+                    }
+                )
+                train_metrics['training/learning_rate'] = learning_rate
+                train_metrics['charts/learning_rate'] = learning_rate
+                train_metrics['time/epoch_time'] = (time.time() - last_time) / max(1, global_step - (next_log_step - run_config.log_interval))
+                train_metrics['time/total_time'] = time.time() - first_time
+                train_metrics['charts/SPS'] = int(global_step / max(time.time() - first_time, 1e-6))
+                train_metrics.update(_mean_dict(expl_metrics_acc))
+                expl_metrics_acc.clear()
+                train_logger.log(train_metrics, step=global_step)
+                last_time = time.time()
+                while next_log_step <= global_step:
+                    next_log_step += run_config.log_interval
+
+            if global_step >= next_eval_step or global_step == run_config.train_steps:
+                _log_eval_metrics(
+                    run_config=run_config,
+                    agent=agent,
+                    eval_env=eval_env,
+                    eval_logger=eval_logger,
+                    observation_normalizer=observation_normalizer,
+                    step=global_step,
+                )
+                while next_eval_step <= global_step:
+                    next_eval_step += run_config.eval_interval
+    finally:
+        progress_bar.close()
+        collection_env.close()
+
+
 def run_single_experiment(run_config: RunConfig):
     run_dir = Path(run_config.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -224,6 +440,10 @@ def run_single_experiment(run_config: RunConfig):
     agent_class = agent_classes[run_config.agent_id]
     config = _finalize_agent_config(run_config.env_id, config, env)
     observation_normalizer = _maybe_load_observation_normalizer(run_config.env_id, env, run_dir)
+    if getattr(agent_class, 'is_on_policy', False):
+        config = dict(config)
+        config['num_envs'] = _resolve_on_policy_num_envs(config['num_envs'], run_config.train_steps)
+        config['total_minibatch_updates'] = _estimate_total_minibatch_updates(run_config.train_steps, config)
     update_schedule = _resolve_training_schedule(run_config, env_spec)
 
     initial_observation, _ = env.reset(seed=run_config.seed)
@@ -238,8 +458,10 @@ def run_single_experiment(run_config: RunConfig):
     if agent_class.uses_latents:
         example_transition['latents'] = np.zeros(config['latent_dim'], dtype=np.float32)
 
-    replay_buffer = ReplayBuffer.create(example_transition, size=env_spec.buffer_size)
-    replay_buffer.return_next_actions = agent_class.needs_next_actions
+    replay_buffer = None
+    if not getattr(agent_class, 'is_on_policy', False):
+        replay_buffer = ReplayBuffer.create(example_transition, size=env_spec.buffer_size)
+        replay_buffer.return_next_actions = agent_class.needs_next_actions
 
     example_batch = jax.tree_util.tree_map(lambda value: np.asarray(value)[None], example_transition)
     agent = agent_class.create(run_config.seed, example_batch, config)
@@ -263,6 +485,50 @@ def run_single_experiment(run_config: RunConfig):
     )
     train_logger = CompositeLogger(CsvLogger(run_dir / 'train.csv'), wandb_logger)
     eval_logger = CompositeLogger(CsvLogger(run_dir / 'eval.csv'), wandb_logger)
+
+    random_action_warmup = bool(config.get('random_action_warmup', not agent_class.uses_latents))
+
+    num_workers = max(1, int(env_spec.parallel_workers))
+    vectorization_mode = env_spec.vectorization_mode
+    use_vector_env = num_workers > 1 and run_config.train_steps >= num_workers
+    eval_workers = min(run_config.eval_episodes, num_workers)
+    use_vector_eval = eval_workers > 1
+    if use_vector_eval:
+        eval_env = _make_vector_env(
+            run_config.env_id,
+            frame_stack=frame_stack,
+            coord_rounding_decimals=run_config.coord_rounding_decimals,
+            base_seed=run_config.seed + 1,
+            num_workers=eval_workers,
+            vectorization_mode=vectorization_mode,
+        )
+    else:
+        eval_env = make_online_env(
+            run_config.env_id,
+            frame_stack=frame_stack,
+            coord_rounding_decimals=run_config.coord_rounding_decimals,
+            seed=run_config.seed + 1,
+        )
+
+    if getattr(agent_class, 'is_on_policy', False):
+        try:
+            _run_on_policy_experiment(
+                run_config=run_config,
+                env_spec=env_spec,
+                env=env,
+                eval_env=eval_env,
+                agent=agent,
+                config=config,
+                observation_normalizer=observation_normalizer,
+                train_logger=train_logger,
+                eval_logger=eval_logger,
+            )
+        finally:
+            train_logger.close()
+            eval_logger.close()
+            env.close()
+            eval_env.close()
+        return
 
     first_time = time.time()
     last_time = time.time()
@@ -344,30 +610,6 @@ def run_single_experiment(run_config: RunConfig):
                 }
             )
             eval_logger.log(eval_metrics, step=step)
-
-    random_action_warmup = bool(config.get('random_action_warmup', not agent_class.uses_latents))
-
-    num_workers = max(1, int(env_spec.parallel_workers))
-    vectorization_mode = env_spec.vectorization_mode
-    use_vector_env = num_workers > 1 and run_config.train_steps >= num_workers
-    eval_workers = min(run_config.eval_episodes, num_workers)
-    use_vector_eval = eval_workers > 1
-    if use_vector_eval:
-        eval_env = _make_vector_env(
-            run_config.env_id,
-            frame_stack=frame_stack,
-            coord_rounding_decimals=run_config.coord_rounding_decimals,
-            base_seed=run_config.seed + 1,
-            num_workers=eval_workers,
-            vectorization_mode=vectorization_mode,
-        )
-    else:
-        eval_env = make_online_env(
-            run_config.env_id,
-            frame_stack=frame_stack,
-            coord_rounding_decimals=run_config.coord_rounding_decimals,
-            seed=run_config.seed + 1,
-        )
 
     if use_vector_env:
         collection_env = _make_vector_env(
