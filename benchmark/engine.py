@@ -19,7 +19,12 @@ from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten_scalars
 from utils.log_utils import CompositeLogger, CsvLogger, WandbLogger
 from utils.pretraining_metrics import compute_pretraining_metrics
-from utils.state_normalizer import OnlineRewardNormalizer, load_normalizer_preset, should_normalize_observations
+from utils.state_normalizer import (
+    OnlineObservationNormalizer,
+    OnlineRewardNormalizer,
+    load_normalizer_preset,
+    should_normalize_observations,
+)
 
 
 @dataclass
@@ -75,10 +80,12 @@ def _finalize_agent_config(env_id, config, env):
     return config
 
 
-def _normalize_observation(observation_normalizer, observation):
+def _normalize_observation(observation_normalizer, observation, *, update: bool = False):
     observation = np.asarray(observation)
     if observation_normalizer is None:
         return observation
+    if isinstance(observation_normalizer, OnlineObservationNormalizer):
+        return observation_normalizer.normalize(observation, update=update)
     return observation_normalizer.normalize(observation)
 
 
@@ -157,19 +164,45 @@ def _maybe_load_observation_normalizer(env_id, env, run_dir: Path):
     return preset['normalizer']
 
 
+def _maybe_create_online_observation_normalizer(run_config: RunConfig, env, config, run_dir: Path):
+    use_online_normalizer = (
+        run_config.agent_id == 'ppo'
+        and run_config.env_id == 'ant'
+        and bool(config.get('normalize_observations', True))
+        and should_normalize_observations(env.observation_space.shape)
+    )
+    if not use_online_normalizer:
+        return None
+
+    normalizer = OnlineObservationNormalizer(
+        shape=tuple(env.observation_space.shape),
+        clip_value=float(config.get('clip_observations', 10.0)),
+    )
+    metadata = {
+        'type': 'online',
+        'agent_id': run_config.agent_id,
+        'env_id': run_config.env_id,
+        'observation_shape': list(env.observation_space.shape),
+    }
+    metadata.update(normalizer.to_dict())
+    (run_dir / 'observation_normalizer.json').write_text(json.dumps(_json_ready(metadata), indent=2))
+    return normalizer
+
+
 def _resolve_training_schedule(run_config: RunConfig, env_spec):
     if run_config.train_interval != 1 or run_config.num_epochs != 1:
         return UpdateSchedule(train_interval=run_config.train_interval, num_epochs=run_config.num_epochs)
     return UpdateSchedule(updates_per_step=get_updates_per_env_step(env_spec.env_id))
 
 
-def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed):
+def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed, agent_id=None):
     return partial(
         make_online_env,
         env_name=env_id,
         frame_stack=frame_stack,
         coord_rounding_decimals=coord_rounding_decimals,
         seed=seed,
+        agent_id=agent_id,
     )
 
 
@@ -181,6 +214,7 @@ def _make_vector_env(
     base_seed,
     num_workers,
     vectorization_mode,
+    agent_id=None,
 ):
     env_fns = [
         _make_env_factory(
@@ -188,6 +222,7 @@ def _make_vector_env(
             frame_stack=frame_stack,
             coord_rounding_decimals=coord_rounding_decimals,
             seed=base_seed + worker_idx,
+            agent_id=agent_id,
         )
         for worker_idx in range(num_workers)
     ]
@@ -252,6 +287,7 @@ def _run_on_policy_experiment(
     config,
     observation_normalizer,
     train_logger,
+    rollout_logger,
     eval_logger,
 ):
     num_envs = int(config['num_envs'])
@@ -271,10 +307,11 @@ def _run_on_policy_experiment(
         base_seed=run_config.seed,
         num_workers=num_envs,
         vectorization_mode=env_spec.vectorization_mode,
+        agent_id=run_config.agent_id,
     )
     action_space = getattr(collection_env, 'single_action_space', env.action_space)
     raw_observations, _ = collection_env.reset(seed=[run_config.seed + worker_idx for worker_idx in range(num_envs)])
-    observations = _normalize_observation(observation_normalizer, raw_observations)
+    observations = _normalize_observation(observation_normalizer, raw_observations, update=True)
     next_dones = np.zeros(num_envs, dtype=np.float32)
 
     progress_bar = tqdm.tqdm(total=run_config.train_steps, smoothing=0.1, dynamic_ncols=True)
@@ -330,9 +367,19 @@ def _run_on_policy_experiment(
                     if not next_dones[worker_idx]:
                         continue
                     final_info = _get_vector_info_value(infos, 'final_info', worker_idx)
-                    add_exploration_metrics(final_info if final_info is not None else _unbatch_vector_info(infos, worker_idx))
+                    episode_info = final_info if final_info is not None else _unbatch_vector_info(infos, worker_idx)
+                    add_exploration_metrics(episode_info)
+                    episode_metrics = episode_info.get('episode')
+                    if episode_metrics is not None:
+                        rollout_logger.log(
+                            {
+                                'charts/episodic_return': float(np.asarray(episode_metrics.get('return', 0.0))),
+                                'charts/episodic_length': float(np.asarray(episode_metrics.get('length', 0.0))),
+                            },
+                            step=global_step + num_envs,
+                        )
 
-                observations = _normalize_observation(observation_normalizer, next_raw_observations)
+                observations = _normalize_observation(observation_normalizer, next_raw_observations, update=True)
                 global_step += num_envs
                 progress_bar.update(num_envs)
 
@@ -434,12 +481,15 @@ def run_single_experiment(run_config: RunConfig):
         frame_stack=frame_stack,
         coord_rounding_decimals=run_config.coord_rounding_decimals,
         seed=run_config.seed,
+        agent_id=run_config.agent_id,
     )
 
     config = build_agent_config(run_config.agent_id, run_config.env_id)
     agent_class = agent_classes[run_config.agent_id]
     config = _finalize_agent_config(run_config.env_id, config, env)
-    observation_normalizer = _maybe_load_observation_normalizer(run_config.env_id, env, run_dir)
+    observation_normalizer = _maybe_create_online_observation_normalizer(run_config, env, config, run_dir)
+    if observation_normalizer is None:
+        observation_normalizer = _maybe_load_observation_normalizer(run_config.env_id, env, run_dir)
     if getattr(agent_class, 'is_on_policy', False):
         config = dict(config)
         config['num_envs'] = _resolve_on_policy_num_envs(config['num_envs'], run_config.train_steps)
@@ -447,7 +497,7 @@ def run_single_experiment(run_config: RunConfig):
     update_schedule = _resolve_training_schedule(run_config, env_spec)
 
     initial_observation, _ = env.reset(seed=run_config.seed)
-    observation = _normalize_observation(observation_normalizer, initial_observation)
+    observation = _normalize_observation(observation_normalizer, initial_observation, update=True)
     example_transition = dict(
         observations=observation,
         actions=env.action_space.sample(),
@@ -484,6 +534,7 @@ def run_single_experiment(run_config: RunConfig):
         },
     )
     train_logger = CompositeLogger(CsvLogger(run_dir / 'train.csv'), wandb_logger)
+    rollout_logger = CompositeLogger(CsvLogger(run_dir / 'rollout.csv'), wandb_logger)
     eval_logger = CompositeLogger(CsvLogger(run_dir / 'eval.csv'), wandb_logger)
 
     random_action_warmup = bool(config.get('random_action_warmup', not agent_class.uses_latents))
@@ -501,6 +552,7 @@ def run_single_experiment(run_config: RunConfig):
             base_seed=run_config.seed + 1,
             num_workers=eval_workers,
             vectorization_mode=vectorization_mode,
+            agent_id=run_config.agent_id,
         )
     else:
         eval_env = make_online_env(
@@ -508,6 +560,7 @@ def run_single_experiment(run_config: RunConfig):
             frame_stack=frame_stack,
             coord_rounding_decimals=run_config.coord_rounding_decimals,
             seed=run_config.seed + 1,
+            agent_id=run_config.agent_id,
         )
 
     if getattr(agent_class, 'is_on_policy', False):
@@ -521,10 +574,12 @@ def run_single_experiment(run_config: RunConfig):
                 config=config,
                 observation_normalizer=observation_normalizer,
                 train_logger=train_logger,
+                rollout_logger=rollout_logger,
                 eval_logger=eval_logger,
             )
         finally:
             train_logger.close()
+            rollout_logger.close()
             eval_logger.close()
             env.close()
             eval_env.close()
@@ -619,9 +674,10 @@ def run_single_experiment(run_config: RunConfig):
             base_seed=run_config.seed,
             num_workers=num_workers,
             vectorization_mode=vectorization_mode,
+            agent_id=run_config.agent_id,
         )
         raw_observations, _ = collection_env.reset(seed=[run_config.seed + worker_idx for worker_idx in range(num_workers)])
-        observations = _normalize_observation(observation_normalizer, raw_observations)
+        observations = _normalize_observation(observation_normalizer, raw_observations, update=True)
         latents = sample_episode_latents(num_workers)
         serial_observations = np.asarray(observation)[None]
         serial_latents = None
@@ -720,6 +776,7 @@ def run_single_experiment(run_config: RunConfig):
 
     progress_bar.close()
     train_logger.close()
+    rollout_logger.close()
     eval_logger.close()
     if collection_env is not env:
         collection_env.close()

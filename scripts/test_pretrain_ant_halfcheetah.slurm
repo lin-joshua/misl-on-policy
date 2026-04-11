@@ -6,10 +6,10 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
-#SBATCH --constraint=gpu40
-#SBATCH --time=00:05:00
-#SBATCH --output=results/slurm_logs/long_%A_%a.out
-#SBATCH --error=results/slurm_logs/long_%A_%a.err
+#SBATCH --constraint=gpu80
+#SBATCH --time=01:00:00
+#SBATCH --output=results/slurm_logs/test_%A_%a.out
+#SBATCH --error=results/slurm_logs/test_%A_%a.err
 #SBATCH --mail-type=BEGIN,END,FAIL
 #SBATCH --array=0-5%8
 
@@ -47,8 +47,8 @@ if [[ -z "${SLURM_JOB_ID:-}" && -z "${SLURM_ARRAY_JOB_ID:-}" ]]; then
   SBATCH_ARGS=(
     "--account=${SUBMIT_ACCOUNT}"
     "--chdir=${REPO_DIR}"
-    "--output=${REPO_DIR}/results/slurm_logs/long_%A_%a.out"
-    "--error=${REPO_DIR}/results/slurm_logs/long_%A_%a.err"
+    "--output=${REPO_DIR}/results/slurm_logs/test_%A_%a.out"
+    "--error=${REPO_DIR}/results/slurm_logs/test_%A_%a.err"
     "--mail-user=${MAIL_NETID}@princeton.edu"
   )
   if [[ -n "${SUBMIT_PARTITION}" ]]; then

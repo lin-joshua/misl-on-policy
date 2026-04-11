@@ -1,4 +1,6 @@
 from dataclasses import replace
+import csv
+from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -8,8 +10,9 @@ import gymnasium
 import numpy as np
 from gymnasium import spaces
 
-from benchmark.engine import RunConfig, run_single_experiment
+from benchmark.engine import RunConfig, _maybe_create_online_observation_normalizer, run_single_experiment
 from benchmark.registry import ENV_SPECS
+from utils.state_normalizer import OnlineObservationNormalizer
 
 
 class _FakeActionSpace:
@@ -142,6 +145,11 @@ class _ParallelFakeEnv(gymnasium.Env):
             'next_coordinates': np.array([self.worker_id, self.step_count], dtype=np.float32),
             'episode_worker': float(self.worker_id),
         }
+        if terminated:
+            info['episode'] = {
+                'return': float(self.worker_id),
+                'length': float(self.step_count),
+            }
         observation = np.array([self.worker_id, self.step_count], dtype=np.float32)
         return observation, float(self.worker_id), terminated, False, info
 
@@ -421,10 +429,180 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
             ):
                 run_single_experiment(run_config)
 
+            with Path(tmp_dir, 'rollout.csv').open(newline='') as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(len(rows), 4)
+            self.assertIn('charts/episodic_return', rows[0])
+            self.assertIn('charts/episodic_length', rows[0])
+            self.assertEqual(float(rows[0]['charts/episodic_length']), 1.0)
+
         self.assertEqual(_FakePPOAgent.sample_actions_and_values_shapes, [(2, 2), (2, 2)])
         self.assertEqual(len(_FakePPOAgent.update_batches), 1)
         self.assertEqual(_FakePPOAgent.update_batches[0]['observations'].shape, (4, 2))
         self.assertEqual(_FakePPOAgent.update_batches[0]['actions'].shape, (4, 1))
+
+
+class _RecordingPPOAgent:
+    uses_latents = False
+    needs_next_actions = False
+    is_on_policy = True
+    first_observations = None
+
+    @classmethod
+    def create(cls, seed, example_batch, config):
+        del seed, example_batch, config
+        cls.first_observations = None
+        return cls()
+
+    def sample_actions_and_values(self, observations, seed):
+        del seed
+        observations = np.asarray(observations, dtype=np.float32)
+        if type(self).first_observations is None:
+            type(self).first_observations = observations.copy()
+        batch_size = len(observations)
+        return (
+            np.full((batch_size, 1), 0.1, dtype=np.float32),
+            np.zeros(batch_size, dtype=np.float32),
+            np.zeros(batch_size, dtype=np.float32),
+        )
+
+    def get_values(self, observations):
+        return np.zeros(len(observations), dtype=np.float32)
+
+    def update(self, batch):
+        del batch
+        return self, {
+            'loss': 1.0,
+            'policy_loss': 0.5,
+            'value_loss': 0.25,
+            'entropy': 0.0,
+            'old_approx_kl': 0.0,
+            'approx_kl': 0.0,
+            'clipfrac': 0.0,
+            'std': 0.1,
+            'explained_variance': 0.0,
+            'num_minibatches': 1.0,
+            'stopped_early': 0.0,
+        }
+
+
+class BenchmarkEngineObservationNormalizerTest(unittest.TestCase):
+    def test_online_observation_normalizer_is_scoped_to_ppo_ant(self):
+        env = SimpleNamespace(observation_space=SimpleNamespace(shape=(2,)))
+        config = {'normalize_observations': True, 'clip_observations': 0.25}
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_dir = Path(tmp_dir)
+            ppo_ant_run = RunConfig(
+                agent_id='ppo',
+                env_id='ant',
+                seed=0,
+                run_dir=str(run_dir),
+                train_steps=4,
+                seed_steps=0,
+                eval_interval=4,
+                eval_episodes=0,
+            )
+            normalizer = _maybe_create_online_observation_normalizer(ppo_ant_run, env, config, run_dir)
+            self.assertIsInstance(normalizer, OnlineObservationNormalizer)
+
+            self.assertIsNone(
+                _maybe_create_online_observation_normalizer(
+                    replace(ppo_ant_run, env_id='half_cheetah'),
+                    env,
+                    config,
+                    run_dir,
+                )
+            )
+            self.assertIsNone(
+                _maybe_create_online_observation_normalizer(
+                    replace(ppo_ant_run, agent_id='sac'),
+                    env,
+                    config,
+                    run_dir,
+                )
+            )
+
+    def test_ppo_ant_uses_online_observation_normalizer_in_rollouts(self):
+        created_envs = []
+
+        def make_env(*args, **kwargs):
+            del args, kwargs
+            worker_id = len(created_envs)
+            env = _ParallelFakeEnv(worker_id=worker_id, terminate_every_step=True)
+            created_envs.append(env)
+            return env
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_config = RunConfig(
+                agent_id='ppo',
+                env_id='ant',
+                seed=0,
+                run_dir=tmp_dir,
+                train_steps=4,
+                seed_steps=0,
+                eval_interval=4,
+                eval_episodes=0,
+                log_interval=4,
+            )
+
+            with (
+                mock.patch('benchmark.engine.make_online_env', side_effect=make_env),
+                mock.patch.dict(
+                    'benchmark.engine.ENV_SPECS',
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=2, vectorization_mode='sync')},
+                    clear=False,
+                ),
+                mock.patch(
+                    'benchmark.engine.build_agent_config',
+                    return_value={
+                        'lr': 3e-4,
+                        'adam_eps': 1e-5,
+                        'actor_hidden_dims': (64, 64),
+                        'value_hidden_dims': (64, 64),
+                        'rollout_steps': 2,
+                        'num_envs': 2,
+                        'num_minibatches': 1,
+                        'update_epochs': 1,
+                        'anneal_lr': False,
+                        'discount': 0.99,
+                        'gae_lambda': 0.95,
+                        'clip_coef': 0.2,
+                        'clip_vloss': True,
+                        'ent_coef': 0.0,
+                        'vf_coef': 0.5,
+                        'max_grad_norm': 0.5,
+                        'normalize_advantages': True,
+                        'target_kl': None,
+                        'normalize_rewards': False,
+                        'normalize_observations': True,
+                        'clip_observations': 0.25,
+                    },
+                ),
+                mock.patch.dict('benchmark.engine.agent_classes', {'ppo': _RecordingPPOAgent}, clear=False),
+                mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_FailingReplayBuffer.create),
+                mock.patch(
+                    'benchmark.engine._maybe_load_observation_normalizer',
+                    side_effect=AssertionError('PPO ant should not load the preset observation normalizer.'),
+                ),
+                mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+            ):
+                run_single_experiment(run_config)
+
+        self.assertIsNotNone(_RecordingPPOAgent.first_observations)
+        self.assertTrue(np.all(np.abs(_RecordingPPOAgent.first_observations) <= 0.25 + 1e-6))
+        np.testing.assert_allclose(
+            _RecordingPPOAgent.first_observations[:, 1],
+            np.zeros(2, dtype=np.float32),
+            atol=1e-6,
+        )
+        self.assertFalse(
+            np.allclose(
+                _RecordingPPOAgent.first_observations,
+                np.array([[0.0, 0.0], [1.0, 0.0]], dtype=np.float32),
+            )
+        )
 
 
 if __name__ == '__main__':

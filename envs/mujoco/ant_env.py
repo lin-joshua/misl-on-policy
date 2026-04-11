@@ -44,6 +44,7 @@ class AntEnv(MujocoTrait, MujocoEnv, utils.EzPickle):
         fixed_initial_state=False,
         done_allowing_step_unit=None,
         original_env=False,
+        legacy_reward_override=True,
         render_hw=100,
         render_mode=None,
         width=None,
@@ -69,6 +70,7 @@ class AntEnv(MujocoTrait, MujocoEnv, utils.EzPickle):
         self.fixed_initial_state = fixed_initial_state
         self._done_allowing_step_unit = done_allowing_step_unit
         self._original_env = original_env
+        self._legacy_reward_override = legacy_reward_override
 
         xml_path = os.path.join(os.path.dirname(__file__), 'assets', model_path)
 
@@ -138,8 +140,9 @@ class AntEnv(MujocoTrait, MujocoEnv, utils.EzPickle):
             elif self._task == 'motion':
                 reward = np.max(np.abs(np.array([forward_reward, sideward_reward]))) - ctrl_cost + survive_reward
 
-            contact_cost = 0.5 * 1e-3 * np.sum(np.square(np.clip(self.data.cfrc_ext, -1, 1)))
-            reward = forward_reward - ctrl_cost - contact_cost + survive_reward
+            if self._legacy_reward_override:
+                contact_cost = 0.5 * 1e-3 * np.sum(np.square(np.clip(self.data.cfrc_ext, -1, 1)))
+                reward = forward_reward - ctrl_cost - contact_cost + survive_reward
 
         info = {
             'coordinates': np.array([xposbefore, yposbefore], dtype=np.float32),
