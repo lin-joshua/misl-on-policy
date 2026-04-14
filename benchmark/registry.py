@@ -35,6 +35,7 @@ class EnvSpec:
 
 AGENT_SPECS = {
     'csf': AgentSpec('csf', 'CSF', 'agents.csf'),
+    'csf_ppo': AgentSpec('csf_ppo', 'CSF-PPO', 'agents.csf_ppo'),
     'metra': AgentSpec('metra', 'METRA', 'agents.metra'),
     'fql': AgentSpec('fql', 'FQL', 'agents.fql'),
     'ifql': AgentSpec('ifql', 'IFQL', 'agents.ifql'),
@@ -52,7 +53,7 @@ ENV_SPECS = {
         buffer_size=1_000_000,
         primary_metric='evaluation/pretraining.num_unique_states',
         primary_label='Unique states',
-        latent_dims={'csf': 2, 'metra': 2},
+        latent_dims={'csf': 2, 'csf_ppo': 2, 'metra': 2},
     ),
     'half_cheetah': EnvSpec(
         env_id='half_cheetah',
@@ -61,7 +62,7 @@ ENV_SPECS = {
         buffer_size=1_000_000,
         primary_metric='evaluation/pretraining.num_unique_states',
         primary_label='Unique states',
-        latent_dims={'csf': 2, 'metra': 16},
+        latent_dims={'csf': 2, 'csf_ppo': 2, 'metra': 16},
         agent_overrides={'metra': {'discrete_latents': True}},
     ),
     'quadruped': EnvSpec(
@@ -180,7 +181,7 @@ def apply_overrides(config, overrides: dict[str, Any]):
     return config
 
 
-def build_agent_config(agent_id: str, env_id: str):
+def build_agent_config(agent_id: str, env_id: str, overrides: dict[str, Any] | None = None):
     agent_spec = AGENT_SPECS[agent_id]
     env_spec = ENV_SPECS[env_id]
     module = importlib.import_module(agent_spec.module)
@@ -201,6 +202,8 @@ def build_agent_config(agent_id: str, env_id: str):
         config['num_envs'] = env_spec.parallel_workers
     if 'encoder' in config:
         config['encoder'] = env_spec.encoder
+    if overrides:
+        apply_overrides(config, overrides)
     return config
 
 

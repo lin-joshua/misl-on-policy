@@ -145,6 +145,7 @@ def materialize_jobs(
     wandb_group: str | None = None,
     wandb_mode: str = 'online',
     wandb_tags: tuple[str, ...] = (),
+    agent_config_overrides: dict[str, Any] | None = None,
 ):
     jobs = []
     for env_id in env_ids:
@@ -167,6 +168,7 @@ def materialize_jobs(
                     wandb_name=f'{env_id}-{agent_id}-seed{seed}',
                     wandb_tags=tuple(wandb_tags),
                     wandb_mode=wandb_mode,
+                    agent_config_overrides=agent_config_overrides,
                 )
                 run_dir.mkdir(parents=True, exist_ok=True)
                 run_config_path = run_dir / 'run_config.request.json'

@@ -11,7 +11,7 @@ class BenchmarkRegistryTest(unittest.TestCase):
         )
 
     def test_agent_resolution(self):
-        self.assertEqual(resolve_agents('csf,metra,sac,ppo'), ['csf', 'metra', 'sac', 'ppo'])
+        self.assertEqual(resolve_agents('csf,csf_ppo,metra,sac,ppo'), ['csf', 'csf_ppo', 'metra', 'sac', 'ppo'])
 
     def test_ppo_uses_parallel_worker_count_on_vector_envs(self):
         config = build_agent_config('ppo', 'ant')
@@ -21,8 +21,14 @@ class BenchmarkRegistryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_agent_config('ppo', 'humanoid')
 
+    def test_csf_ppo_rejects_image_observation_envs(self):
+        with self.assertRaises(ValueError):
+            build_agent_config('csf_ppo', 'humanoid')
+
     def test_paper_latent_dimensions(self):
         self.assertEqual(build_agent_config('csf', 'humanoid')['latent_dim'], 8)
+        self.assertEqual(build_agent_config('csf_ppo', 'ant')['latent_dim'], 2)
+        self.assertEqual(build_agent_config('csf_ppo', 'half_cheetah')['latent_dim'], 2)
         self.assertEqual(build_agent_config('metra', 'half_cheetah')['latent_dim'], 16)
         self.assertEqual(build_agent_config('metra', 'kitchen')['latent_dim'], 24)
         self.assertTrue(build_agent_config('metra', 'half_cheetah')['discrete_latents'])
@@ -50,6 +56,27 @@ class BenchmarkRegistryTest(unittest.TestCase):
         self.assertEqual(config['repr_activation'], 'relu')
         self.assertEqual(config['sf_activation'], 'relu')
         self.assertEqual(config['actor_activation'], 'tanh')
+
+    def test_csf_ppo_defaults(self):
+        config = build_agent_config('csf_ppo', 'ant')
+        self.assertEqual(config['repr_hidden_dims'], (1024, 1024))
+        self.assertEqual(config['sf_hidden_dims'], (1024, 1024))
+        self.assertEqual(config['actor_hidden_dims'], (1024, 1024))
+        self.assertEqual(config['lr'], 1e-4)
+        self.assertEqual(config['num_skill_rollouts'], 8)
+        self.assertEqual(config['rollout_horizon'], 200)
+        self.assertEqual(config['batch_size'], 256)
+        self.assertEqual(config['gradient_updates_per_batch'], 50)
+        self.assertEqual(config['vpsi_num_action_samples'], 8)
+        self.assertTrue(config['anneal_lr'])
+        self.assertEqual(config['adam_eps'], 1e-5)
+        self.assertEqual(config['max_grad_norm'], 0.5)
+        self.assertTrue(config['normalize_rewards'])
+        self.assertEqual(config['clip_rewards'], 10.0)
+        self.assertEqual(config['observation_normalizer_mode'], 'online')
+        self.assertFalse(config['ant_legacy_reward_override'])
+        self.assertFalse(config['tanh_squash'])
+        self.assertFalse(config['state_dependent_std'])
 
     def test_metra_paper_network_defaults(self):
         config = build_agent_config('metra', 'half_cheetah')

@@ -14,6 +14,7 @@ import tqdm
 
 from agents import agents as agent_classes
 from benchmark.registry import ENV_SPECS, build_agent_config, get_updates_per_env_step
+from benchmark.trajectory_plotting import save_skill_trajectory_plot
 from envs.online_env_utils import make_online_env
 from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten_scalars
@@ -49,6 +50,7 @@ class RunConfig:
     wandb_name: str | None = None
     wandb_tags: tuple[str, ...] = ()
     wandb_mode: str = 'online'
+    agent_config_overrides: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -164,11 +166,20 @@ def _maybe_load_observation_normalizer(env_id, env, run_dir: Path):
     return preset['normalizer']
 
 
+def _resolve_observation_normalizer_mode(run_config: RunConfig, config):
+    if not bool(config.get('normalize_observations', True)):
+        return 'none'
+    mode = config.get('observation_normalizer_mode')
+    if mode is not None:
+        return mode
+    if run_config.agent_id == 'ppo' and run_config.env_id == 'ant':
+        return 'online'
+    return 'preset'
+
+
 def _maybe_create_online_observation_normalizer(run_config: RunConfig, env, config, run_dir: Path):
     use_online_normalizer = (
-        run_config.agent_id == 'ppo'
-        and run_config.env_id == 'ant'
-        and bool(config.get('normalize_observations', True))
+        _resolve_observation_normalizer_mode(run_config, config) == 'online'
         and should_normalize_observations(env.observation_space.shape)
     )
     if not use_online_normalizer:
@@ -183,10 +194,18 @@ def _maybe_create_online_observation_normalizer(run_config: RunConfig, env, conf
         'agent_id': run_config.agent_id,
         'env_id': run_config.env_id,
         'observation_shape': list(env.observation_space.shape),
+        'mode': 'online',
     }
-    metadata.update(normalizer.to_dict())
-    (run_dir / 'observation_normalizer.json').write_text(json.dumps(_json_ready(metadata), indent=2))
+    _persist_online_observation_normalizer(run_dir, normalizer, metadata)
     return normalizer
+
+
+def _persist_online_observation_normalizer(run_dir: Path, normalizer, metadata: dict):
+    if not isinstance(normalizer, OnlineObservationNormalizer):
+        return
+    payload = dict(metadata)
+    payload.update(normalizer.to_dict())
+    (run_dir / 'observation_normalizer.json').write_text(json.dumps(_json_ready(payload), indent=2))
 
 
 def _resolve_training_schedule(run_config: RunConfig, env_spec):
@@ -195,7 +214,7 @@ def _resolve_training_schedule(run_config: RunConfig, env_spec):
     return UpdateSchedule(updates_per_step=get_updates_per_env_step(env_spec.env_id))
 
 
-def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed, agent_id=None):
+def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed, agent_id=None, env_options=None):
     return partial(
         make_online_env,
         env_name=env_id,
@@ -203,6 +222,7 @@ def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed, agent_
         coord_rounding_decimals=coord_rounding_decimals,
         seed=seed,
         agent_id=agent_id,
+        env_options=env_options,
     )
 
 
@@ -215,6 +235,7 @@ def _make_vector_env(
     num_workers,
     vectorization_mode,
     agent_id=None,
+    env_options=None,
 ):
     env_fns = [
         _make_env_factory(
@@ -223,6 +244,7 @@ def _make_vector_env(
             coord_rounding_decimals=coord_rounding_decimals,
             seed=base_seed + worker_idx,
             agent_id=agent_id,
+            env_options=env_options,
         )
         for worker_idx in range(num_workers)
     ]
@@ -252,7 +274,30 @@ def _estimate_total_minibatch_updates(train_steps: int, config) -> int:
     return total_rollouts * int(config['update_epochs']) * int(config['num_minibatches'])
 
 
-def _log_eval_metrics(run_config: RunConfig, agent, eval_env, eval_logger, observation_normalizer, step: int):
+def _estimate_total_latent_on_policy_updates(train_steps: int, config) -> int:
+    steps_per_rollout = max(1, int(config['num_skill_rollouts']) * int(config['rollout_horizon']))
+    total_rollouts = max(1, int(np.ceil(train_steps / steps_per_rollout)))
+    return total_rollouts * int(config['gradient_updates_per_batch'])
+
+
+def _resolve_env_options(config):
+    options = {}
+    if 'rollout_horizon' in config:
+        options['rollout_horizon'] = int(config['rollout_horizon'])
+    if 'ant_legacy_reward_override' in config:
+        options['ant_legacy_reward_override'] = bool(config['ant_legacy_reward_override'])
+    return options or None
+
+
+def _log_eval_metrics(
+    run_config: RunConfig,
+    agent,
+    eval_env,
+    eval_logger,
+    observation_normalizer,
+    step: int,
+    env_options=None,
+):
     eval_metrics = {}
     eval_info, trajs, _ = evaluate(
         agent=agent,
@@ -263,6 +308,14 @@ def _log_eval_metrics(run_config: RunConfig, agent, eval_env, eval_logger, obser
         eval_temperature=run_config.eval_temperature,
         observation_normalizer=observation_normalizer,
     )
+    # Keep the benchmark eval logs focused on the canonical aggregate coverage
+    # metrics. The env wrapper's per-episode `state_coverage` uses different
+    # semantics and is easy to confuse with `pretraining.num_unique_states`.
+    eval_info = {
+        key: value
+        for key, value in eval_info.items()
+        if key != 'episode.state_coverage'
+    }
     eval_metrics.update({f'evaluation/{key}': value for key, value in eval_info.items()})
     eval_metrics.update(
         {
@@ -275,6 +328,16 @@ def _log_eval_metrics(run_config: RunConfig, agent, eval_env, eval_logger, obser
         }
     )
     eval_logger.log(eval_metrics, step=step)
+    if getattr(agent, 'uses_latents', False):
+        save_skill_trajectory_plot(
+            run_dir=run_config.run_dir,
+            env_id=run_config.env_id,
+            agent_id=run_config.agent_id,
+            trajs=trajs,
+            step=step,
+            env_options=env_options,
+            coord_rounding_decimals=run_config.coord_rounding_decimals,
+        )
 
 
 def _run_on_policy_experiment(
@@ -289,9 +352,16 @@ def _run_on_policy_experiment(
     train_logger,
     rollout_logger,
     eval_logger,
+    env_options,
 ):
-    num_envs = int(config['num_envs'])
-    rollout_steps = int(config['rollout_steps'])
+    use_latent_on_policy = bool(agent.uses_latents)
+    if use_latent_on_policy:
+        num_envs = int(config['num_skill_rollouts'])
+        rollout_steps = int(config['rollout_horizon'])
+    else:
+        num_envs = int(config['num_envs'])
+        rollout_steps = int(config['rollout_steps'])
+
     reward_normalizer = None
     if config.get('normalize_rewards', True):
         reward_normalizer = OnlineRewardNormalizer(
@@ -308,6 +378,7 @@ def _run_on_policy_experiment(
         num_workers=num_envs,
         vectorization_mode=env_spec.vectorization_mode,
         agent_id=run_config.agent_id,
+        env_options=env_options,
     )
     action_space = getattr(collection_env, 'single_action_space', env.action_space)
     raw_observations, _ = collection_env.reset(seed=[run_config.seed + worker_idx for worker_idx in range(num_envs)])
@@ -337,31 +408,65 @@ def _run_on_policy_experiment(
                 break
 
             obs_buffer = np.zeros((current_rollout_steps, num_envs, *observations.shape[1:]), dtype=np.float32)
+            next_obs_buffer = np.zeros_like(obs_buffer)
             actions_buffer = np.zeros((current_rollout_steps, num_envs, action_space.shape[-1]), dtype=np.float32)
+            critic_actions_buffer = np.zeros_like(actions_buffer) if use_latent_on_policy else None
             log_probs_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
-            rewards_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
             dones_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+            rollout_dones_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
             values_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+            masks_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+            intrinsic_rewards_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+            latents = None
+            if use_latent_on_policy:
+                expl_rng, latent_rng = jax.random.split(expl_rng)
+                latents = np.asarray(agent.sample_latents(num_envs, seed=latent_rng), dtype=np.float32)
+                latents_buffer = np.zeros((current_rollout_steps, num_envs, latents.shape[-1]), dtype=np.float32)
 
             for rollout_step in range(current_rollout_steps):
                 obs_buffer[rollout_step] = observations
                 dones_buffer[rollout_step] = next_dones
 
                 expl_rng, action_rng = jax.random.split(expl_rng)
-                actions, log_probs, values = agent.sample_actions_and_values(observations, seed=action_rng)
+                if use_latent_on_policy:
+                    latents_buffer[rollout_step] = latents
+                    actions, log_probs, values = agent.sample_actions_and_values(observations, latents, seed=action_rng)
+                else:
+                    actions, log_probs, values = agent.sample_actions_and_values(observations, seed=action_rng)
                 raw_actions = np.asarray(actions, dtype=np.float32)
                 env_actions = np.clip(raw_actions, action_space.low, action_space.high)
 
                 actions_buffer[rollout_step] = raw_actions
+                if critic_actions_buffer is not None:
+                    critic_actions_buffer[rollout_step] = env_actions
                 log_probs_buffer[rollout_step] = np.asarray(log_probs, dtype=np.float32)
                 values_buffer[rollout_step] = np.asarray(values, dtype=np.float32)
 
                 next_raw_observations, rewards, terminated, truncated, infos = collection_env.step(env_actions)
                 next_dones = np.logical_or(terminated, truncated).astype(np.float32)
-                rewards = np.asarray(rewards, dtype=np.float32)
-                if reward_normalizer is not None:
-                    rewards = reward_normalizer.normalize(rewards, next_dones)
-                rewards_buffer[rollout_step] = rewards
+                rollout_dones_buffer[rollout_step] = next_dones
+                masks_buffer[rollout_step] = 1.0 - np.asarray(terminated, dtype=np.float32)
+
+                if use_latent_on_policy:
+                    for worker_idx in range(num_envs):
+                        final_observation = _get_vector_info_value(infos, 'final_observation', worker_idx)
+                        if final_observation is None:
+                            final_observation = _get_vector_info_value(infos, 'final_obs', worker_idx)
+                        if next_dones[worker_idx] and final_observation is not None:
+                            next_obs_buffer[rollout_step, worker_idx] = _normalize_observation(
+                                observation_normalizer,
+                                final_observation,
+                            )
+                        else:
+                            next_obs_buffer[rollout_step, worker_idx] = _normalize_observation(
+                                observation_normalizer,
+                                next_raw_observations[worker_idx],
+                            )
+                else:
+                    rewards = np.asarray(rewards, dtype=np.float32)
+                    if reward_normalizer is not None:
+                        rewards = reward_normalizer.normalize(rewards, next_dones)
+                    intrinsic_rewards_buffer[rollout_step] = rewards
 
                 for worker_idx in range(num_envs):
                     if not next_dones[worker_idx]:
@@ -383,8 +488,30 @@ def _run_on_policy_experiment(
                 global_step += num_envs
                 progress_bar.update(num_envs)
 
-            next_values = np.asarray(agent.get_values(observations), dtype=np.float32)
-            advantages = np.zeros_like(rewards_buffer, dtype=np.float32)
+            if use_latent_on_policy:
+                intrinsic_rewards = np.asarray(
+                    agent.compute_intrinsic_rewards(
+                        obs_buffer.reshape((-1, *obs_buffer.shape[2:])),
+                        next_obs_buffer.reshape((-1, *next_obs_buffer.shape[2:])),
+                        latents_buffer.reshape((-1, latents_buffer.shape[-1])),
+                    ),
+                    dtype=np.float32,
+                )
+                intrinsic_rewards_buffer = intrinsic_rewards.reshape((current_rollout_steps, num_envs))
+                if reward_normalizer is not None:
+                    normalized_rewards = np.zeros_like(intrinsic_rewards_buffer)
+                    for rollout_step in range(current_rollout_steps):
+                        normalized_rewards[rollout_step] = reward_normalizer.normalize(
+                            intrinsic_rewards_buffer[rollout_step],
+                            rollout_dones_buffer[rollout_step],
+                        )
+                    intrinsic_rewards_buffer = normalized_rewards
+                expl_rng, value_rng = jax.random.split(expl_rng)
+                next_values = np.asarray(agent.get_values(observations, latents, seed=value_rng), dtype=np.float32)
+            else:
+                next_values = np.asarray(agent.get_values(observations), dtype=np.float32)
+
+            advantages = np.zeros_like(intrinsic_rewards_buffer, dtype=np.float32)
             last_gae_lam = np.zeros(num_envs, dtype=np.float32)
             for rollout_step in reversed(range(current_rollout_steps)):
                 if rollout_step == current_rollout_steps - 1:
@@ -395,7 +522,7 @@ def _run_on_policy_experiment(
                     next_value = values_buffer[rollout_step + 1]
 
                 delta = (
-                    rewards_buffer[rollout_step]
+                    intrinsic_rewards_buffer[rollout_step]
                     + float(config['discount']) * next_value * next_non_terminal
                     - values_buffer[rollout_step]
                 )
@@ -411,31 +538,55 @@ def _run_on_policy_experiment(
             returns = advantages + values_buffer
             batch = {
                 'observations': obs_buffer.reshape((-1, *obs_buffer.shape[2:])),
+                'next_observations': next_obs_buffer.reshape((-1, *next_obs_buffer.shape[2:]))
+                if use_latent_on_policy
+                else obs_buffer.reshape((-1, *obs_buffer.shape[2:])),
                 'actions': actions_buffer.reshape((-1, actions_buffer.shape[-1])),
                 'log_probs': log_probs_buffer.reshape(-1),
                 'advantages': advantages.reshape(-1),
                 'returns': returns.reshape(-1),
                 'values': values_buffer.reshape(-1),
+                'intrinsic_rewards': intrinsic_rewards_buffer.reshape(-1),
+                'masks': masks_buffer.reshape(-1),
             }
+            if use_latent_on_policy:
+                batch['latents'] = latents_buffer.reshape((-1, latents_buffer.shape[-1]))
+                batch['critic_actions'] = critic_actions_buffer.reshape((-1, critic_actions_buffer.shape[-1]))
             agent, update_info = agent.update(batch)
             completed_updates += 1
 
             if global_step >= next_log_step:
                 learning_rate = float(config['lr'])
                 if config.get('anneal_lr', True):
-                    frac = 1.0 - ((completed_updates - 1) / max(total_rollouts, 1))
+                    if use_latent_on_policy:
+                        total_updates = max(int(config.get('total_minibatch_updates', 0)), 1)
+                        completed_gradient_updates = completed_updates * int(config['gradient_updates_per_batch'])
+                        frac = 1.0 - ((completed_gradient_updates - 1) / total_updates)
+                    else:
+                        frac = 1.0 - ((completed_updates - 1) / max(total_rollouts, 1))
                     learning_rate = max(0.0, learning_rate * frac)
 
                 train_metrics = {f'training/{key}': float(np.asarray(value)) for key, value in update_info.items()}
                 train_metrics.update(
                     {
                         'losses/value_loss': float(np.asarray(update_info.get('value_loss', 0.0))),
-                        'losses/policy_loss': float(np.asarray(update_info.get('policy_loss', 0.0))),
-                        'losses/entropy': float(np.asarray(update_info.get('entropy', 0.0))),
-                        'losses/old_approx_kl': float(np.asarray(update_info.get('old_approx_kl', 0.0))),
-                        'losses/approx_kl': float(np.asarray(update_info.get('approx_kl', 0.0))),
-                        'losses/clipfrac': float(np.asarray(update_info.get('clipfrac', 0.0))),
+                        'losses/policy_loss': float(
+                            np.asarray(update_info.get('policy_loss', update_info.get('actor/policy_loss', 0.0)))
+                        ),
+                        'losses/entropy': float(
+                            np.asarray(update_info.get('entropy', update_info.get('actor/entropy', 0.0)))
+                        ),
+                        'losses/old_approx_kl': float(
+                            np.asarray(update_info.get('old_approx_kl', update_info.get('actor/old_approx_kl', 0.0)))
+                        ),
+                        'losses/approx_kl': float(
+                            np.asarray(update_info.get('approx_kl', update_info.get('actor/approx_kl', 0.0)))
+                        ),
+                        'losses/clipfrac': float(
+                            np.asarray(update_info.get('clipfrac', update_info.get('actor/clipfrac', 0.0)))
+                        ),
                         'losses/explained_variance': float(np.asarray(update_info.get('explained_variance', 0.0))),
+                        'losses/intrinsic_reward_mean': float(np.asarray(update_info.get('intrinsic_reward_mean', 0.0))),
                     }
                 )
                 train_metrics['training/learning_rate'] = learning_rate
@@ -458,6 +609,7 @@ def _run_on_policy_experiment(
                     eval_logger=eval_logger,
                     observation_normalizer=observation_normalizer,
                     step=global_step,
+                    env_options=env_options,
                 )
                 while next_eval_step <= global_step:
                     next_eval_step += run_config.eval_interval
@@ -475,6 +627,9 @@ def run_single_experiment(run_config: RunConfig):
 
     env_spec = ENV_SPECS[run_config.env_id]
     frame_stack = env_spec.frame_stack
+    agent_class = agent_classes[run_config.agent_id]
+    config = build_agent_config(run_config.agent_id, run_config.env_id, overrides=run_config.agent_config_overrides)
+    env_options = _resolve_env_options(config)
 
     env = make_online_env(
         run_config.env_id,
@@ -482,18 +637,34 @@ def run_single_experiment(run_config: RunConfig):
         coord_rounding_decimals=run_config.coord_rounding_decimals,
         seed=run_config.seed,
         agent_id=run_config.agent_id,
+        env_options=env_options,
     )
 
-    config = build_agent_config(run_config.agent_id, run_config.env_id)
-    agent_class = agent_classes[run_config.agent_id]
     config = _finalize_agent_config(run_config.env_id, config, env)
+    observation_normalizer_metadata = None
+    if (
+        _resolve_observation_normalizer_mode(run_config, config) == 'online'
+        and should_normalize_observations(env.observation_space.shape)
+    ):
+        observation_normalizer_metadata = {
+            'type': 'online',
+            'agent_id': run_config.agent_id,
+            'env_id': run_config.env_id,
+            'observation_shape': list(env.observation_space.shape),
+            'mode': 'online',
+        }
+
     observation_normalizer = _maybe_create_online_observation_normalizer(run_config, env, config, run_dir)
-    if observation_normalizer is None:
+    if observation_normalizer is None and _resolve_observation_normalizer_mode(run_config, config) == 'preset':
         observation_normalizer = _maybe_load_observation_normalizer(run_config.env_id, env, run_dir)
     if getattr(agent_class, 'is_on_policy', False):
         config = dict(config)
-        config['num_envs'] = _resolve_on_policy_num_envs(config['num_envs'], run_config.train_steps)
-        config['total_minibatch_updates'] = _estimate_total_minibatch_updates(run_config.train_steps, config)
+        if agent_class.uses_latents:
+            config['num_skill_rollouts'] = _resolve_on_policy_num_envs(config['num_skill_rollouts'], run_config.train_steps)
+            config['total_minibatch_updates'] = _estimate_total_latent_on_policy_updates(run_config.train_steps, config)
+        else:
+            config['num_envs'] = _resolve_on_policy_num_envs(config['num_envs'], run_config.train_steps)
+            config['total_minibatch_updates'] = _estimate_total_minibatch_updates(run_config.train_steps, config)
     update_schedule = _resolve_training_schedule(run_config, env_spec)
 
     initial_observation, _ = env.reset(seed=run_config.seed)
@@ -553,6 +724,7 @@ def run_single_experiment(run_config: RunConfig):
             num_workers=eval_workers,
             vectorization_mode=vectorization_mode,
             agent_id=run_config.agent_id,
+            env_options=env_options,
         )
     else:
         eval_env = make_online_env(
@@ -561,6 +733,7 @@ def run_single_experiment(run_config: RunConfig):
             coord_rounding_decimals=run_config.coord_rounding_decimals,
             seed=run_config.seed + 1,
             agent_id=run_config.agent_id,
+            env_options=env_options,
         )
 
     if getattr(agent_class, 'is_on_policy', False):
@@ -576,8 +749,10 @@ def run_single_experiment(run_config: RunConfig):
                 train_logger=train_logger,
                 rollout_logger=rollout_logger,
                 eval_logger=eval_logger,
+                env_options=env_options,
             )
         finally:
+            _persist_online_observation_normalizer(run_dir, observation_normalizer, observation_normalizer_metadata or {})
             train_logger.close()
             rollout_logger.close()
             eval_logger.close()
@@ -665,6 +840,16 @@ def run_single_experiment(run_config: RunConfig):
                 }
             )
             eval_logger.log(eval_metrics, step=step)
+            if getattr(agent, 'uses_latents', False):
+                save_skill_trajectory_plot(
+                    run_dir=run_config.run_dir,
+                    env_id=run_config.env_id,
+                    agent_id=run_config.agent_id,
+                    trajs=trajs,
+                    step=step,
+                    env_options=env_options,
+                    coord_rounding_decimals=run_config.coord_rounding_decimals,
+                )
 
     if use_vector_env:
         collection_env = _make_vector_env(
@@ -675,6 +860,7 @@ def run_single_experiment(run_config: RunConfig):
             num_workers=num_workers,
             vectorization_mode=vectorization_mode,
             agent_id=run_config.agent_id,
+            env_options=env_options,
         )
         raw_observations, _ = collection_env.reset(seed=[run_config.seed + worker_idx for worker_idx in range(num_workers)])
         observations = _normalize_observation(observation_normalizer, raw_observations, update=True)
@@ -775,6 +961,7 @@ def run_single_experiment(run_config: RunConfig):
             maybe_update_log_eval(step)
 
     progress_bar.close()
+    _persist_online_observation_normalizer(run_dir, observation_normalizer, observation_normalizer_metadata or {})
     train_logger.close()
     rollout_logger.close()
     eval_logger.close()

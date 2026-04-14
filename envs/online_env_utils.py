@@ -135,26 +135,29 @@ def _wrap_common(env, frame_stack, coord_rounding_decimals, seed, max_episode_st
     return env
 
 
-def _make_ant(seed, agent_id=None):
+def _make_ant(seed, agent_id=None, env_options=None):
     from envs.mujoco.ant_env import AntEnv
 
     del seed
-    env = AntEnv(legacy_reward_override=agent_id != 'ppo')
-    max_episode_steps = 1000 if agent_id == 'ppo' else 200
+    env_options = {} if env_options is None else dict(env_options)
+    legacy_reward_override = env_options.get('ant_legacy_reward_override', agent_id != 'ppo')
+    env = AntEnv(legacy_reward_override=legacy_reward_override)
+    max_episode_steps = env_options.get('rollout_horizon', 1000 if agent_id == 'ppo' else 200)
     return env, max_episode_steps
 
 
-def _make_half_cheetah(seed, agent_id=None):
+def _make_half_cheetah(seed, agent_id=None, env_options=None):
     from envs.mujoco.half_cheetah_env import HalfCheetahEnv
 
     del seed
+    env_options = {} if env_options is None else dict(env_options)
     env = HalfCheetahEnv()
-    max_episode_steps = 1000 if agent_id == 'ppo' else 200
+    max_episode_steps = env_options.get('rollout_horizon', 1000 if agent_id == 'ppo' else 200)
     return env, max_episode_steps
 
 
-def _make_dmc_humanoid(seed, agent_id=None):
-    del agent_id
+def _make_dmc_humanoid(seed, agent_id=None, env_options=None):
+    del agent_id, env_options
     _configure_headless_mujoco()
     from envs.custom_dmc_tasks import dmc
 
@@ -162,8 +165,8 @@ def _make_dmc_humanoid(seed, agent_id=None):
     return env, 200
 
 
-def _make_dmc_quadruped(seed, agent_id=None):
-    del agent_id
+def _make_dmc_quadruped(seed, agent_id=None, env_options=None):
+    del agent_id, env_options
     _configure_headless_mujoco()
     from envs.custom_dmc_tasks import dmc
 
@@ -173,23 +176,32 @@ def _make_dmc_quadruped(seed, agent_id=None):
     return env, 200
 
 
-def _make_kitchen(seed, agent_id=None):
-    del seed, agent_id
+def _make_kitchen(seed, agent_id=None, env_options=None):
+    del seed, agent_id, env_options
     from envs.lexa.mykitchen import MyKitchenEnv
 
     env = LegacyGymAdapter(MyKitchenEnv(log_per_goal=True))
     return env, 50
 
 
-def _make_robobin(seed, agent_id=None):
-    del seed, agent_id
+def _make_robobin(seed, agent_id=None, env_options=None):
+    del seed, agent_id, env_options
     from envs.lexa.robobin import MyRoboBinEnv
 
     env = LegacyGymAdapter(MyRoboBinEnv(obs_type='image', log_per_goal=True))
     return env, 200
 
 
-def make_pretraining_env(env_name, frame_stack=None, coord_rounding_decimals=0, height=None, width=None, seed=None, agent_id=None):
+def make_pretraining_env(
+    env_name,
+    frame_stack=None,
+    coord_rounding_decimals=0,
+    height=None,
+    width=None,
+    seed=None,
+    agent_id=None,
+    env_options=None,
+):
     """Build one of the benchmark environments used in the CSF pretraining suite."""
     del height, width
 
@@ -205,7 +217,7 @@ def make_pretraining_env(env_name, frame_stack=None, coord_rounding_decimals=0, 
         supported = ', '.join(sorted(constructors))
         raise ValueError(f'Unsupported benchmark environment `{env_name}`. Supported: {supported}.')
 
-    env, max_episode_steps = constructors[env_name](seed, agent_id=agent_id)
+    env, max_episode_steps = constructors[env_name](seed, agent_id=agent_id, env_options=env_options)
     return _wrap_common(
         env,
         frame_stack=frame_stack,
@@ -215,7 +227,16 @@ def make_pretraining_env(env_name, frame_stack=None, coord_rounding_decimals=0, 
     )
 
 
-def make_online_env(env_name, frame_stack=None, coord_rounding_decimals=0, height=None, width=None, seed=None, agent_id=None):
+def make_online_env(
+    env_name,
+    frame_stack=None,
+    coord_rounding_decimals=0,
+    height=None,
+    width=None,
+    seed=None,
+    agent_id=None,
+    env_options=None,
+):
     return make_pretraining_env(
         env_name,
         frame_stack=frame_stack,
@@ -224,4 +245,5 @@ def make_online_env(env_name, frame_stack=None, coord_rounding_decimals=0, heigh
         width=width,
         seed=seed,
         agent_id=agent_id,
+        env_options=env_options,
     )

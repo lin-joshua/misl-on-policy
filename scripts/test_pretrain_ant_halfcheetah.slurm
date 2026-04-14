@@ -1,17 +1,17 @@
 #!/bin/bash
 # One array task per (env, agent, seed) run lets SLURM schedule and retry the
 # jobs independently while keeping each run on a single GPU.
-#SBATCH --job-name=misl-test
+#SBATCH --job-name=csf-ppo-v1
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=gpu80
-#SBATCH --time=01:00:00
+#SBATCH --time=8:00:00
 #SBATCH --output=results/slurm_logs/test_%A_%a.out
 #SBATCH --error=results/slurm_logs/test_%A_%a.err
 #SBATCH --mail-type=BEGIN,END,FAIL
-#SBATCH --array=0-5%8
+#SBATCH --array=0,3,4,7%8
 
 set -euo pipefail
 
@@ -78,7 +78,7 @@ if [[ -f "${NVIDIA_EGL_VENDOR_JSON}" ]]; then
   export __EGL_VENDOR_LIBRARY_FILENAMES="${__EGL_VENDOR_LIBRARY_FILENAMES:-${NVIDIA_EGL_VENDOR_JSON}}"
 fi
 
-AGENTS=(csf metra ppo)
+AGENTS=(csf metra ppo csf_ppo)
 ENVS=(ant half_cheetah)
 SEEDS=(0)
 
@@ -87,9 +87,28 @@ SEED_STEPS=10000
 EVAL_INTERVAL=100000
 EVAL_EPISODES=48
 
-AGENTS_CSV="csf,metra,ppo"
+AGENTS_CSV="csf,metra,ppo,csf_ppo"
 ENVS_CSV="ant,half_cheetah"
 SEEDS_CSV="0"
+
+CSFPPO_LR="${CSFPPO_LR:-1e-4}"
+CSFPPO_OBSERVATION_NORMALIZER_MODE="${CSFPPO_OBSERVATION_NORMALIZER_MODE:-online}"
+CSFPPO_ROLLOUT_HORIZON="${CSFPPO_ROLLOUT_HORIZON:-200}"
+CSFPPO_NUM_SKILL_ROLLOUTS="${CSFPPO_NUM_SKILL_ROLLOUTS:-8}"
+CSFPPO_BATCH_SIZE="${CSFPPO_BATCH_SIZE:-256}"
+CSFPPO_GRADIENT_UPDATES_PER_BATCH="${CSFPPO_GRADIENT_UPDATES_PER_BATCH:-50}"
+CSFPPO_TAU="${CSFPPO_TAU:-0.005}"
+CSFPPO_REPR_HIDDEN_DIMS="${CSFPPO_REPR_HIDDEN_DIMS:-1024,1024}"
+CSFPPO_SF_HIDDEN_DIMS="${CSFPPO_SF_HIDDEN_DIMS:-1024,1024}"
+CSFPPO_ACTOR_HIDDEN_DIMS="${CSFPPO_ACTOR_HIDDEN_DIMS:-1024,1024}"
+CSFPPO_REPR_LAYER_NORM="${CSFPPO_REPR_LAYER_NORM:-0}"
+CSFPPO_SF_LAYER_NORM="${CSFPPO_SF_LAYER_NORM:-0}"
+CSFPPO_ACTOR_LAYER_NORM="${CSFPPO_ACTOR_LAYER_NORM:-0}"
+CSFPPO_REPR_ACTIVATION="${CSFPPO_REPR_ACTIVATION:-relu}"
+CSFPPO_SF_ACTIVATION="${CSFPPO_SF_ACTIVATION:-relu}"
+CSFPPO_ACTOR_ACTIVATION="${CSFPPO_ACTOR_ACTIVATION:-tanh}"
+CSFPPO_VPSI_NUM_ACTION_SAMPLES="${CSFPPO_VPSI_NUM_ACTION_SAMPLES:-8}"
+CSFPPO_ANT_LEGACY_REWARD_OVERRIDE="${CSFPPO_ANT_LEGACY_REWARD_OVERRIDE:-0}"
 
 NUM_AGENTS=${#AGENTS[@]}
 NUM_ENVS=${#ENVS[@]}
@@ -210,6 +229,12 @@ mkdir -p "${RUN_DIR}"
 
 export RUN_DIR AGENT_ID ENV_ID SEED TRAIN_STEPS SEED_STEPS EVAL_INTERVAL EVAL_EPISODES
 export WANDB_ENABLED WANDB_PROJECT WANDB_ENTITY WANDB_GROUP WANDB_TAGS WANDB_MODE
+export CSFPPO_LR CSFPPO_OBSERVATION_NORMALIZER_MODE CSFPPO_ROLLOUT_HORIZON
+export CSFPPO_NUM_SKILL_ROLLOUTS CSFPPO_BATCH_SIZE CSFPPO_GRADIENT_UPDATES_PER_BATCH
+export CSFPPO_TAU CSFPPO_REPR_HIDDEN_DIMS CSFPPO_SF_HIDDEN_DIMS CSFPPO_ACTOR_HIDDEN_DIMS
+export CSFPPO_REPR_LAYER_NORM CSFPPO_SF_LAYER_NORM CSFPPO_ACTOR_LAYER_NORM
+export CSFPPO_REPR_ACTIVATION CSFPPO_SF_ACTIVATION CSFPPO_ACTOR_ACTIVATION
+export CSFPPO_VPSI_NUM_ACTION_SAMPLES CSFPPO_ANT_LEGACY_REWARD_OVERRIDE
 RUN_CONFIG_PATH="$(
   uv run python - <<'PY'
 from __future__ import annotations
@@ -220,7 +245,39 @@ from pathlib import Path
 
 from benchmark.engine import RunConfig
 
+
+def parse_bool(raw_value: str) -> bool:
+    return raw_value.lower() not in {'0', 'false', 'no', 'off'}
+
+
+def parse_hidden_dims(raw_value: str) -> tuple[int, ...]:
+    return tuple(int(item) for item in raw_value.split(',') if item.strip())
+
+
 run_dir = Path(os.environ['RUN_DIR'])
+agent_config_overrides = None
+if os.environ['AGENT_ID'] == 'csf_ppo':
+    agent_config_overrides = {
+        'lr': float(os.environ['CSFPPO_LR']),
+        'observation_normalizer_mode': os.environ['CSFPPO_OBSERVATION_NORMALIZER_MODE'],
+        'rollout_horizon': int(os.environ['CSFPPO_ROLLOUT_HORIZON']),
+        'num_skill_rollouts': int(os.environ['CSFPPO_NUM_SKILL_ROLLOUTS']),
+        'batch_size': int(os.environ['CSFPPO_BATCH_SIZE']),
+        'gradient_updates_per_batch': int(os.environ['CSFPPO_GRADIENT_UPDATES_PER_BATCH']),
+        'tau': float(os.environ['CSFPPO_TAU']),
+        'repr_hidden_dims': parse_hidden_dims(os.environ['CSFPPO_REPR_HIDDEN_DIMS']),
+        'sf_hidden_dims': parse_hidden_dims(os.environ['CSFPPO_SF_HIDDEN_DIMS']),
+        'actor_hidden_dims': parse_hidden_dims(os.environ['CSFPPO_ACTOR_HIDDEN_DIMS']),
+        'repr_layer_norm': parse_bool(os.environ['CSFPPO_REPR_LAYER_NORM']),
+        'sf_layer_norm': parse_bool(os.environ['CSFPPO_SF_LAYER_NORM']),
+        'actor_layer_norm': parse_bool(os.environ['CSFPPO_ACTOR_LAYER_NORM']),
+        'repr_activation': os.environ['CSFPPO_REPR_ACTIVATION'],
+        'sf_activation': os.environ['CSFPPO_SF_ACTIVATION'],
+        'actor_activation': os.environ['CSFPPO_ACTOR_ACTIVATION'],
+        'vpsi_num_action_samples': int(os.environ['CSFPPO_VPSI_NUM_ACTION_SAMPLES']),
+        'ant_legacy_reward_override': parse_bool(os.environ['CSFPPO_ANT_LEGACY_REWARD_OVERRIDE']),
+    }
+
 run_config = RunConfig(
     agent_id=os.environ['AGENT_ID'],
     env_id=os.environ['ENV_ID'],
@@ -237,6 +294,7 @@ run_config = RunConfig(
     wandb_name=f"{os.environ['ENV_ID']}-{os.environ['AGENT_ID']}-seed{os.environ['SEED']}",
     wandb_tags=tuple(tag.strip() for tag in os.environ['WANDB_TAGS'].split(',') if tag.strip()),
     wandb_mode=os.environ['WANDB_MODE'],
+    agent_config_overrides=agent_config_overrides,
 )
 run_config_path = run_dir / 'run_config.request.json'
 run_config_path.write_text(json.dumps(run_config.__dict__, indent=2))

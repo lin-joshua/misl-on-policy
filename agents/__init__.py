@@ -1,4 +1,5 @@
 from agents.csf import CSFAgent
+from agents.csf_ppo import CSFPPOAgent
 from agents.fql import FQLAgent
 from agents.ifql import IFQLAgent
 from agents.iql import IQLAgent
@@ -9,6 +10,7 @@ from agents.sac import SACAgent
 
 agents = dict(
     csf=CSFAgent,
+    csf_ppo=CSFPPOAgent,
     fql=FQLAgent,
     ifql=IFQLAgent,
     iql=IQLAgent,

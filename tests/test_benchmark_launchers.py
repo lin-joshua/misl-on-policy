@@ -73,6 +73,24 @@ class BenchmarkLauncherTest(unittest.TestCase):
             self.assertEqual(payload['wandb_tags'], ['tag1', 'tag2'])
             self.assertEqual(payload['wandb_mode'], 'offline')
 
+    def test_materialize_jobs_persists_agent_config_overrides(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            benchmark_dir = Path(tmpdir) / 'benchmark'
+            jobs = launchers.materialize_jobs(
+                benchmark_dir,
+                env_ids=['ant'],
+                agent_ids=['csf_ppo'],
+                seeds=[0],
+                train_steps=2,
+                seed_steps=1,
+                eval_interval=1,
+                eval_episodes=1,
+                agent_config_overrides={'rollout_horizon': 200, 'num_skill_rollouts': 8},
+            )
+
+            payload = json.loads(Path(jobs[0].run_config_path).read_text())
+            self.assertEqual(payload['agent_config_overrides'], {'rollout_horizon': 200, 'num_skill_rollouts': 8})
+
     def test_spawn_local_job_defaults_to_cpu_without_explicit_device(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             benchmark_dir = Path(tmpdir) / 'benchmark'

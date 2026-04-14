@@ -1,5 +1,6 @@
 from dataclasses import replace
 import csv
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ import gymnasium
 import numpy as np
 from gymnasium import spaces
 
-from benchmark.engine import RunConfig, _maybe_create_online_observation_normalizer, run_single_experiment
+from benchmark.engine import RunConfig, _log_eval_metrics, _maybe_create_online_observation_normalizer, run_single_experiment
 from benchmark.registry import ENV_SPECS
 from utils.state_normalizer import OnlineObservationNormalizer
 
@@ -240,6 +241,63 @@ class _FakePPOAgent:
         }
 
 
+class _FakeCSFPPOAgent:
+    uses_latents = True
+    needs_next_actions = False
+    is_on_policy = True
+    sample_latents_calls = []
+    update_batches = []
+    first_observations = None
+
+    @classmethod
+    def create(cls, seed, example_batch, config):
+        del seed, example_batch, config
+        cls.sample_latents_calls = []
+        cls.update_batches = []
+        cls.first_observations = None
+        return cls()
+
+    def sample_latents(self, batch_size, seed):
+        del seed
+        type(self).sample_latents_calls.append(batch_size)
+        latents = np.zeros((batch_size, 2), dtype=np.float32)
+        latents[:, 0] = 1.0
+        return latents
+
+    def sample_actions_and_values(self, observations, latents, seed):
+        del latents, seed
+        observations = np.asarray(observations, dtype=np.float32)
+        if type(self).first_observations is None:
+            type(self).first_observations = observations.copy()
+        batch_size = len(observations)
+        return (
+            np.full((batch_size, 1), 0.1, dtype=np.float32),
+            np.zeros(batch_size, dtype=np.float32),
+            np.zeros(batch_size, dtype=np.float32),
+        )
+
+    def get_values(self, observations, latents, seed):
+        del latents, seed
+        return np.zeros(len(observations), dtype=np.float32)
+
+    def compute_intrinsic_rewards(self, observations, next_observations, latents):
+        del next_observations
+        return np.sum(np.asarray(observations) * np.asarray(latents), axis=-1).astype(np.float32)
+
+    def update(self, batch):
+        type(self).update_batches.append({key: np.array(value) for key, value in batch.items()})
+        return self, {
+            'actor/policy_loss': 0.5,
+            'actor/entropy': 0.0,
+            'actor/old_approx_kl': 0.0,
+            'actor/approx_kl': 0.0,
+            'actor/clipfrac': 0.0,
+            'intrinsic_reward_mean': float(np.asarray(batch['intrinsic_rewards']).mean()),
+            'num_minibatches': 1.0,
+            'stopped_early': 0.0,
+        }
+
+
 class BenchmarkEngineWarmupTest(unittest.TestCase):
     def test_latent_agents_collect_policy_actions_during_seed_warmup(self):
         train_env = _FakeEnv()
@@ -441,6 +499,82 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
         self.assertEqual(_FakePPOAgent.update_batches[0]['observations'].shape, (4, 2))
         self.assertEqual(_FakePPOAgent.update_batches[0]['actions'].shape, (4, 1))
 
+    def test_latent_on_policy_agents_collect_fixed_rollout_batches(self):
+        created_envs = []
+
+        def make_env(*args, **kwargs):
+            del args, kwargs
+            worker_id = len(created_envs)
+            env = _ParallelFakeEnv(worker_id=worker_id, terminate_every_step=True)
+            created_envs.append(env)
+            return env
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_config = RunConfig(
+                agent_id='csf_ppo',
+                env_id='ant',
+                seed=0,
+                run_dir=tmp_dir,
+                train_steps=4,
+                seed_steps=0,
+                eval_interval=4,
+                eval_episodes=0,
+                log_interval=4,
+                agent_config_overrides={'observation_normalizer_mode': 'preset'},
+            )
+
+            with (
+                mock.patch('benchmark.engine.make_online_env', side_effect=make_env),
+                mock.patch.dict(
+                    'benchmark.engine.ENV_SPECS',
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=2, vectorization_mode='sync')},
+                    clear=False,
+                ),
+                mock.patch(
+                    'benchmark.engine.build_agent_config',
+                    return_value={
+                        'lr': 1e-4,
+                        'latent_dim': 2,
+                        'repr_hidden_dims': (64, 64),
+                        'sf_hidden_dims': (64, 64),
+                        'actor_hidden_dims': (64, 64),
+                        'batch_size': 2,
+                        'gradient_updates_per_batch': 1,
+                        'num_skill_rollouts': 2,
+                        'rollout_horizon': 2,
+                        'vpsi_num_action_samples': 8,
+                        'discount': 0.99,
+                        'gae_lambda': 0.95,
+                        'clip_coef': 0.2,
+                        'ent_coef': 0.0,
+                        'target_kl': None,
+                        'normalize_advantages': True,
+                        'normalize_observations': True,
+                        'observation_normalizer_mode': 'preset',
+                        'ant_legacy_reward_override': False,
+                    },
+                ),
+                mock.patch.dict('benchmark.engine.agent_classes', {'csf_ppo': _FakeCSFPPOAgent}, clear=False),
+                mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_FailingReplayBuffer.create),
+                mock.patch('benchmark.engine._maybe_load_observation_normalizer', return_value=None),
+                mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+            ):
+                run_single_experiment(run_config)
+
+        self.assertEqual(_FakeCSFPPOAgent.sample_latents_calls, [2])
+        self.assertEqual(len(_FakeCSFPPOAgent.update_batches), 1)
+        batch = _FakeCSFPPOAgent.update_batches[0]
+        self.assertEqual(batch['observations'].shape, (4, 2))
+        self.assertEqual(batch['next_observations'].shape, (4, 2))
+        self.assertEqual(batch['latents'].shape, (4, 2))
+        self.assertEqual(batch['actions'].shape, (4, 1))
+        self.assertEqual(batch['critic_actions'].shape, (4, 1))
+        self.assertEqual(batch['intrinsic_rewards'].shape, (4,))
+        self.assertEqual(batch['masks'].shape, (4,))
+        self.assertTrue(np.all(batch['latents'][:, 0] == 1.0))
+        np.testing.assert_array_equal(batch['critic_actions'], batch['actions'])
+
 
 class _RecordingPPOAgent:
     uses_latents = False
@@ -486,6 +620,14 @@ class _RecordingPPOAgent:
         }
 
 
+class _RecordingLogger:
+    def __init__(self):
+        self.rows = []
+
+    def log(self, metrics, step):
+        self.rows.append((step, dict(metrics)))
+
+
 class BenchmarkEngineObservationNormalizerTest(unittest.TestCase):
     def test_online_observation_normalizer_is_scoped_to_ppo_ant(self):
         env = SimpleNamespace(observation_space=SimpleNamespace(shape=(2,)))
@@ -523,8 +665,32 @@ class BenchmarkEngineObservationNormalizerTest(unittest.TestCase):
                 )
             )
 
+    def test_csf_ppo_online_normalizer_mode_uses_online_stats(self):
+        env = SimpleNamespace(observation_space=SimpleNamespace(shape=(2,)))
+        config = {
+            'normalize_observations': True,
+            'clip_observations': 0.25,
+            'observation_normalizer_mode': 'online',
+        }
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_dir = Path(tmp_dir)
+            run_config = RunConfig(
+                agent_id='csf_ppo',
+                env_id='half_cheetah',
+                seed=0,
+                run_dir=str(run_dir),
+                train_steps=4,
+                seed_steps=0,
+                eval_interval=4,
+                eval_episodes=0,
+            )
+            normalizer = _maybe_create_online_observation_normalizer(run_config, env, config, run_dir)
+            self.assertIsInstance(normalizer, OnlineObservationNormalizer)
+
     def test_ppo_ant_uses_online_observation_normalizer_in_rollouts(self):
         created_envs = []
+        saved_normalizer = None
 
         def make_env(*args, **kwargs):
             del args, kwargs
@@ -589,6 +755,8 @@ class BenchmarkEngineObservationNormalizerTest(unittest.TestCase):
                 mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
             ):
                 run_single_experiment(run_config)
+                with Path(tmp_dir, 'observation_normalizer.json').open() as handle:
+                    saved_normalizer = json.load(handle)
 
         self.assertIsNotNone(_RecordingPPOAgent.first_observations)
         self.assertTrue(np.all(np.abs(_RecordingPPOAgent.first_observations) <= 0.25 + 1e-6))
@@ -603,6 +771,49 @@ class BenchmarkEngineObservationNormalizerTest(unittest.TestCase):
                 np.array([[0.0, 0.0], [1.0, 0.0]], dtype=np.float32),
             )
         )
+        self.assertIsNotNone(saved_normalizer)
+        self.assertGreater(saved_normalizer['count'], 0.0001)
+
+
+class BenchmarkEvalLoggingTest(unittest.TestCase):
+    def test_eval_logging_uses_pretraining_coverage_not_episode_state_coverage(self):
+        logger = _RecordingLogger()
+        run_config = RunConfig(
+            agent_id='csf_ppo',
+            env_id='ant',
+            seed=0,
+            run_dir='/tmp/unused',
+            train_steps=1,
+            seed_steps=0,
+            eval_interval=1,
+            eval_episodes=1,
+        )
+
+        with (
+            mock.patch(
+                'benchmark.engine.evaluate',
+                return_value=(
+                    {
+                        'episode.return': 1.0,
+                        'episode.state_coverage': 39.0,
+                    },
+                    [{'info': []}],
+                    [],
+                ),
+            ),
+            mock.patch(
+                'benchmark.engine.compute_pretraining_metrics',
+                return_value={'pretraining.num_unique_states': 4.0},
+            ),
+        ):
+            _log_eval_metrics(run_config, agent=None, eval_env=None, eval_logger=logger, observation_normalizer=None, step=10)
+
+        self.assertEqual(len(logger.rows), 1)
+        step, metrics = logger.rows[0]
+        self.assertEqual(step, 10)
+        self.assertEqual(metrics['evaluation/episode.return'], 1.0)
+        self.assertEqual(metrics['evaluation/pretraining.num_unique_states'], 4.0)
+        self.assertNotIn('evaluation/episode.state_coverage', metrics)
 
 
 if __name__ == '__main__':
