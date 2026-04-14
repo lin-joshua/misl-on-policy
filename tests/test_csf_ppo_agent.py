@@ -1,0 +1,92 @@
+import unittest
+
+import jax
+import numpy as np
+
+from agents.csf_ppo import CSFPPOAgent, get_config
+
+
+class CSFPPOAgentTest(unittest.TestCase):
+    def _make_agent(self):
+        config = get_config()
+        config['encoder'] = None
+        config['latent_dim'] = 2
+        config['total_minibatch_updates'] = 10
+        example_batch = {
+            'observations': np.zeros((4, 3), dtype=np.float32),
+            'actions': np.zeros((4, 2), dtype=np.float32),
+            'next_observations': np.zeros((4, 3), dtype=np.float32),
+            'latents': np.zeros((4, 2), dtype=np.float32),
+        }
+        agent = CSFPPOAgent.create(0, example_batch, config)
+        return agent
+
+    def test_sample_actions_and_values_returns_scalar_values(self):
+        agent = self._make_agent()
+        observations = np.zeros((5, 3), dtype=np.float32)
+        latents = np.tile(np.array([[1.0, 0.0]], dtype=np.float32), (5, 1))
+
+        actions, log_probs, values = agent.sample_actions_and_values(
+            observations,
+            latents,
+            seed=jax.random.PRNGKey(1),
+        )
+
+        self.assertEqual(np.asarray(actions).shape, (5, 2))
+        self.assertEqual(np.asarray(log_probs).shape, (5,))
+        self.assertEqual(np.asarray(values).shape, (5,))
+        self.assertTrue(np.isfinite(np.asarray(values)).all())
+
+    def test_get_values_returns_scalar_values(self):
+        agent = self._make_agent()
+        observations = np.zeros((7, 3), dtype=np.float32)
+        latents = np.tile(np.array([[0.0, 1.0]], dtype=np.float32), (7, 1))
+
+        values = agent.get_values(observations, latents, seed=jax.random.PRNGKey(2))
+
+        self.assertEqual(np.asarray(values).shape, (7,))
+        self.assertTrue(np.isfinite(np.asarray(values)).all())
+
+    def test_update_reports_value_loss_and_explained_variance(self):
+        agent = self._make_agent()
+        batch_size = 64
+        observations = np.zeros((batch_size, 3), dtype=np.float32)
+        next_observations = np.ones((batch_size, 3), dtype=np.float32)
+        latents = np.tile(np.array([[1.0, 0.0]], dtype=np.float32), (batch_size, 1))
+
+        sampled_actions, sampled_log_probs, sampled_values = agent.sample_actions_and_values(
+            observations,
+            latents,
+            seed=jax.random.PRNGKey(3),
+        )
+        actions = np.asarray(sampled_actions, dtype=np.float32)
+        log_probs = np.asarray(sampled_log_probs, dtype=np.float32)
+        values = np.asarray(sampled_values, dtype=np.float32)
+
+        batch = {
+            'observations': observations,
+            'next_observations': next_observations,
+            'actions': actions,
+            'critic_actions': np.clip(actions, -1.0, 1.0),
+            'latents': latents,
+            'log_probs': log_probs,
+            'advantages': np.linspace(-1.0, 1.0, batch_size, dtype=np.float32),
+            'returns': np.linspace(-0.5, 0.5, batch_size, dtype=np.float32),
+            'values': values,
+            'intrinsic_rewards': np.zeros(batch_size, dtype=np.float32),
+            'masks': np.ones(batch_size, dtype=np.float32),
+        }
+
+        agent, info = agent.update(batch)
+        del agent
+
+        self.assertIn('value_loss', info)
+        self.assertIn('explained_variance', info)
+        self.assertTrue(np.isfinite(float(info['value_loss'])))
+        self.assertTrue(np.isfinite(float(info['explained_variance'])))
+        self.assertIn('sf/critic_loss', info)
+        self.assertIn('repr/repr_loss', info)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -287,11 +287,12 @@ class _FakeCSFPPOAgent:
     def update(self, batch):
         type(self).update_batches.append({key: np.array(value) for key, value in batch.items()})
         return self, {
-            'actor/policy_loss': 0.5,
-            'actor/entropy': 0.0,
-            'actor/old_approx_kl': 0.0,
-            'actor/approx_kl': 0.0,
-            'actor/clipfrac': 0.0,
+            'policy_loss': 0.5,
+            'value_loss': 0.25,
+            'entropy': 0.0,
+            'old_approx_kl': 0.0,
+            'approx_kl': 0.0,
+            'clipfrac': 0.0,
             'intrinsic_reward_mean': float(np.asarray(batch['intrinsic_rewards']).mean()),
             'num_minibatches': 1.0,
             'stopped_early': 0.0,
@@ -538,17 +539,24 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
                         'repr_hidden_dims': (64, 64),
                         'sf_hidden_dims': (64, 64),
                         'actor_hidden_dims': (64, 64),
-                        'batch_size': 2,
-                        'gradient_updates_per_batch': 1,
+                        'value_hidden_dims': (64, 64),
+                        'num_minibatches': 1,
+                        'update_epochs': 1,
                         'num_skill_rollouts': 2,
                         'rollout_horizon': 2,
-                        'vpsi_num_action_samples': 8,
                         'discount': 0.99,
                         'gae_lambda': 0.95,
                         'clip_coef': 0.2,
+                        'clip_vloss': True,
                         'ent_coef': 0.0,
+                        'vf_coef': 0.5,
+                        'max_grad_norm': 0.5,
+                        'adam_eps': 1e-5,
+                        'anneal_lr': False,
                         'target_kl': None,
                         'normalize_advantages': True,
+                        'normalize_rewards': True,
+                        'clip_rewards': 10.0,
                         'normalize_observations': True,
                         'observation_normalizer_mode': 'preset',
                         'ant_legacy_reward_override': False,
@@ -574,6 +582,78 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
         self.assertEqual(batch['masks'].shape, (4,))
         self.assertTrue(np.all(batch['latents'][:, 0] == 1.0))
         np.testing.assert_array_equal(batch['critic_actions'], batch['actions'])
+
+    def test_csf_ppo_eval_uses_csf_horizon_not_training_rollout_horizon(self):
+        env_option_calls = []
+
+        def make_env(*args, **kwargs):
+            env_option_calls.append(kwargs.get('env_options'))
+            return _ParallelFakeEnv(worker_id=len(env_option_calls), terminate_every_step=True)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_config = RunConfig(
+                agent_id='csf_ppo',
+                env_id='ant',
+                seed=0,
+                run_dir=tmp_dir,
+                train_steps=1,
+                seed_steps=0,
+                eval_interval=1,
+                eval_episodes=1,
+                log_interval=1,
+                agent_config_overrides={'observation_normalizer_mode': 'preset'},
+            )
+
+            with (
+                mock.patch('benchmark.engine.make_online_env', side_effect=make_env),
+                mock.patch.dict(
+                    'benchmark.engine.ENV_SPECS',
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=1, vectorization_mode='sync')},
+                    clear=False,
+                ),
+                mock.patch(
+                    'benchmark.engine.build_agent_config',
+                    return_value={
+                        'lr': 3e-4,
+                        'adam_eps': 1e-5,
+                        'latent_dim': 2,
+                        'repr_hidden_dims': (64, 64),
+                        'sf_hidden_dims': (64, 64),
+                        'actor_hidden_dims': (64, 64),
+                        'value_hidden_dims': (64, 64),
+                        'num_minibatches': 1,
+                        'update_epochs': 1,
+                        'num_skill_rollouts': 1,
+                        'rollout_horizon': 321,
+                        'discount': 0.99,
+                        'gae_lambda': 0.95,
+                        'clip_coef': 0.2,
+                        'clip_vloss': True,
+                        'ent_coef': 0.0,
+                        'vf_coef': 0.5,
+                        'max_grad_norm': 0.5,
+                        'anneal_lr': False,
+                        'target_kl': None,
+                        'normalize_advantages': True,
+                        'normalize_rewards': True,
+                        'clip_rewards': 10.0,
+                        'normalize_observations': True,
+                        'observation_normalizer_mode': 'preset',
+                        'ant_legacy_reward_override': False,
+                    },
+                ),
+                mock.patch.dict('benchmark.engine.agent_classes', {'csf_ppo': _FakeCSFPPOAgent}, clear=False),
+                mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_FailingReplayBuffer.create),
+                mock.patch('benchmark.engine._maybe_load_observation_normalizer', return_value=None),
+                mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+            ):
+                run_single_experiment(run_config)
+
+        self.assertGreaterEqual(len(env_option_calls), 3)
+        self.assertEqual(env_option_calls[0], {'rollout_horizon': 321, 'ant_legacy_reward_override': False})
+        self.assertEqual(env_option_calls[1], {'ant_legacy_reward_override': False})
+        self.assertEqual(env_option_calls[2], {'rollout_horizon': 321, 'ant_legacy_reward_override': False})
 
 
 class _RecordingPPOAgent:

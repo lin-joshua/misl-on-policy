@@ -277,7 +277,7 @@ def _estimate_total_minibatch_updates(train_steps: int, config) -> int:
 def _estimate_total_latent_on_policy_updates(train_steps: int, config) -> int:
     steps_per_rollout = max(1, int(config['num_skill_rollouts']) * int(config['rollout_horizon']))
     total_rollouts = max(1, int(np.ceil(train_steps / steps_per_rollout)))
-    return total_rollouts * int(config['gradient_updates_per_batch'])
+    return total_rollouts * int(config['update_epochs']) * int(config['num_minibatches'])
 
 
 def _resolve_env_options(config):
@@ -286,6 +286,16 @@ def _resolve_env_options(config):
         options['rollout_horizon'] = int(config['rollout_horizon'])
     if 'ant_legacy_reward_override' in config:
         options['ant_legacy_reward_override'] = bool(config['ant_legacy_reward_override'])
+    return options or None
+
+
+def _resolve_eval_env_options(run_config: RunConfig, config):
+    options = _resolve_env_options(config)
+    if options is None:
+        return None
+    if run_config.agent_id == 'csf_ppo':
+        options = dict(options)
+        options.pop('rollout_horizon', None)
     return options or None
 
 
@@ -353,6 +363,7 @@ def _run_on_policy_experiment(
     rollout_logger,
     eval_logger,
     env_options,
+    eval_env_options=None,
 ):
     use_latent_on_policy = bool(agent.uses_latents)
     if use_latent_on_policy:
@@ -560,7 +571,11 @@ def _run_on_policy_experiment(
                 if config.get('anneal_lr', True):
                     if use_latent_on_policy:
                         total_updates = max(int(config.get('total_minibatch_updates', 0)), 1)
-                        completed_gradient_updates = completed_updates * int(config['gradient_updates_per_batch'])
+                        completed_gradient_updates = (
+                            completed_updates
+                            * int(config['update_epochs'])
+                            * int(config['num_minibatches'])
+                        )
                         frac = 1.0 - ((completed_gradient_updates - 1) / total_updates)
                     else:
                         frac = 1.0 - ((completed_updates - 1) / max(total_rollouts, 1))
@@ -609,7 +624,7 @@ def _run_on_policy_experiment(
                     eval_logger=eval_logger,
                     observation_normalizer=observation_normalizer,
                     step=global_step,
-                    env_options=env_options,
+                    env_options=eval_env_options if eval_env_options is not None else env_options,
                 )
                 while next_eval_step <= global_step:
                     next_eval_step += run_config.eval_interval
@@ -630,6 +645,7 @@ def run_single_experiment(run_config: RunConfig):
     agent_class = agent_classes[run_config.agent_id]
     config = build_agent_config(run_config.agent_id, run_config.env_id, overrides=run_config.agent_config_overrides)
     env_options = _resolve_env_options(config)
+    eval_env_options = _resolve_eval_env_options(run_config, config)
 
     env = make_online_env(
         run_config.env_id,
@@ -724,7 +740,7 @@ def run_single_experiment(run_config: RunConfig):
             num_workers=eval_workers,
             vectorization_mode=vectorization_mode,
             agent_id=run_config.agent_id,
-            env_options=env_options,
+            env_options=eval_env_options,
         )
     else:
         eval_env = make_online_env(
@@ -733,7 +749,7 @@ def run_single_experiment(run_config: RunConfig):
             coord_rounding_decimals=run_config.coord_rounding_decimals,
             seed=run_config.seed + 1,
             agent_id=run_config.agent_id,
-            env_options=env_options,
+            env_options=eval_env_options,
         )
 
     if getattr(agent_class, 'is_on_policy', False):
@@ -750,6 +766,7 @@ def run_single_experiment(run_config: RunConfig):
                 rollout_logger=rollout_logger,
                 eval_logger=eval_logger,
                 env_options=env_options,
+                eval_env_options=eval_env_options,
             )
         finally:
             _persist_online_observation_normalizer(run_dir, observation_normalizer, observation_normalizer_metadata or {})
