@@ -86,6 +86,16 @@ class CSFPPOAgentTest(unittest.TestCase):
         self.assertTrue(np.isfinite(float(info['explained_variance'])))
         self.assertIn('sf/critic_loss', info)
         self.assertIn('repr/repr_loss', info)
+        for key in [
+            'repr/update_norm',
+            'repr/update_to_param_ratio',
+            'raw_delta/effective_rank',
+            'repr_delta/effective_rank',
+            'repr_alignment/margin_mean',
+            'repr_alignment/retrieval_top1',
+        ]:
+            self.assertIn(key, info)
+            self.assertTrue(np.isfinite(float(info[key])))
 
 
 if __name__ == '__main__':

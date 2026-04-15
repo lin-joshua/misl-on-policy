@@ -125,9 +125,10 @@ class _ParallelFakeEnv(gymnasium.Env):
     observation_space = spaces.Box(-100, 100, shape=(2,), dtype=np.float32)
     action_space = spaces.Box(-1, 1, shape=(1,), dtype=np.float32)
 
-    def __init__(self, worker_id, terminate_every_step=False):
+    def __init__(self, worker_id, terminate_every_step=False, truncate_every_step=False):
         self.worker_id = worker_id
         self.terminate_every_step = terminate_every_step
+        self.truncate_every_step = truncate_every_step
         self.step_count = 0
         self.actions = []
 
@@ -140,19 +141,20 @@ class _ParallelFakeEnv(gymnasium.Env):
         self.actions.append(np.asarray(action, dtype=np.float32))
         self.step_count += 1
         terminated = self.terminate_every_step
+        truncated = self.truncate_every_step
         info = {
             'coverage_coords': np.array([self.worker_id, self.step_count], dtype=np.float32),
             'coordinates': np.array([self.worker_id, self.step_count - 1], dtype=np.float32),
             'next_coordinates': np.array([self.worker_id, self.step_count], dtype=np.float32),
             'episode_worker': float(self.worker_id),
         }
-        if terminated:
+        if terminated or truncated:
             info['episode'] = {
                 'return': float(self.worker_id),
                 'length': float(self.step_count),
             }
         observation = np.array([self.worker_id, self.step_count], dtype=np.float32)
-        return observation, float(self.worker_id), terminated, False, info
+        return observation, float(self.worker_id), terminated, truncated, info
 
     def close(self):
         return None
@@ -583,7 +585,7 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
         self.assertTrue(np.all(batch['latents'][:, 0] == 1.0))
         np.testing.assert_array_equal(batch['critic_actions'], batch['actions'])
 
-    def test_csf_ppo_eval_uses_csf_horizon_not_training_rollout_horizon(self):
+    def test_csf_ppo_train_and_eval_share_rollout_horizon(self):
         env_option_calls = []
 
         def make_env(*args, **kwargs):
@@ -651,9 +653,10 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
                 run_single_experiment(run_config)
 
         self.assertGreaterEqual(len(env_option_calls), 3)
-        self.assertEqual(env_option_calls[0], {'rollout_horizon': 321, 'ant_legacy_reward_override': False})
-        self.assertEqual(env_option_calls[1], {'ant_legacy_reward_override': False})
-        self.assertEqual(env_option_calls[2], {'rollout_horizon': 321, 'ant_legacy_reward_override': False})
+        expected = {'rollout_horizon': 321, 'ant_legacy_reward_override': False}
+        self.assertEqual(env_option_calls[0], expected)
+        self.assertEqual(env_option_calls[1], expected)
+        self.assertEqual(env_option_calls[2], expected)
 
 
 class _RecordingPPOAgent:

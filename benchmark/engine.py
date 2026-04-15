@@ -289,16 +289,6 @@ def _resolve_env_options(config):
     return options or None
 
 
-def _resolve_eval_env_options(run_config: RunConfig, config):
-    options = _resolve_env_options(config)
-    if options is None:
-        return None
-    if run_config.agent_id == 'csf_ppo':
-        options = dict(options)
-        options.pop('rollout_horizon', None)
-    return options or None
-
-
 def _log_eval_metrics(
     run_config: RunConfig,
     agent,
@@ -456,7 +446,7 @@ def _run_on_policy_experiment(
                 next_raw_observations, rewards, terminated, truncated, infos = collection_env.step(env_actions)
                 next_dones = np.logical_or(terminated, truncated).astype(np.float32)
                 rollout_dones_buffer[rollout_step] = next_dones
-                masks_buffer[rollout_step] = 1.0 - np.asarray(terminated, dtype=np.float32)
+                masks_buffer[rollout_step] = 1.0 - next_dones
 
                 if use_latent_on_policy:
                     for worker_idx in range(num_envs):
@@ -645,7 +635,7 @@ def run_single_experiment(run_config: RunConfig):
     agent_class = agent_classes[run_config.agent_id]
     config = build_agent_config(run_config.agent_id, run_config.env_id, overrides=run_config.agent_config_overrides)
     env_options = _resolve_env_options(config)
-    eval_env_options = _resolve_eval_env_options(run_config, config)
+    eval_env_options = env_options
 
     env = make_online_env(
         run_config.env_id,

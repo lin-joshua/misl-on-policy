@@ -12,6 +12,7 @@ import optax
 
 from utils.encoders import GCEncoder, encoder_modules
 from utils.flax_utils import ModuleDict, TrainState, nonpytree_field
+from utils.networks import ScalarParam
 
 
 def _freeze_config(config):
@@ -43,10 +44,6 @@ def _update_target_params(source_params, target_params, tau):
     )
 
 
-def _module_params(module_name, params):
-    return {f'modules_{module_name}': params}
-
-
 def _aggregate_successor_features(successor_features, latents, q_agg):
     qs = jnp.einsum('ebd,bd->eb', successor_features, latents)
     if q_agg == 'min':
@@ -59,6 +56,69 @@ def _aggregate_successor_features(successor_features, latents, q_agg):
     else:
         raise NotImplementedError(f'Unsupported q_agg `{q_agg}`.')
     return successor_features, values, qs
+
+
+def _tree_l2_norm(tree):
+    leaves = [jnp.reshape(x, (-1,)) for x in jax.tree_util.tree_leaves(tree)]
+    if not leaves:
+        return jnp.array(0.0, dtype=jnp.float32)
+    flat = jnp.concatenate(leaves, axis=0)
+    return jnp.linalg.norm(flat)
+
+
+def _effective_rank(vectors):
+    if vectors.ndim != 2 or vectors.shape[0] <= 1:
+        return jnp.array(0.0, dtype=jnp.float32)
+    centered = vectors - vectors.mean(axis=0, keepdims=True)
+    cov = centered.T @ centered / jnp.maximum(vectors.shape[0] - 1, 1)
+    eigvals = jnp.clip(jnp.linalg.eigvalsh(cov), a_min=0.0)
+    total = eigvals.sum()
+    probs = jnp.where(total > 0.0, eigvals / total, eigvals)
+    entropy = -jnp.sum(jnp.where(probs > 0.0, probs * jnp.log(probs + 1e-8), 0.0))
+    return jnp.exp(entropy)
+
+
+def _mean_offdiag_cosine(vectors):
+    if vectors.ndim != 2 or vectors.shape[0] <= 1:
+        return jnp.array(0.0, dtype=jnp.float32)
+    normalized = vectors / jnp.maximum(jnp.linalg.norm(vectors, axis=-1, keepdims=True), 1e-6)
+    cosine = normalized @ normalized.T
+    mask = ~jnp.eye(vectors.shape[0], dtype=bool)
+    mask_f = mask.astype(cosine.dtype)
+    return (cosine * mask_f).sum() / jnp.maximum(mask_f.sum(), 1.0)
+
+
+def _diversity_metrics(vectors, prefix):
+    magnitudes = jnp.linalg.norm(vectors, axis=-1)
+    return {
+        f'{prefix}/magnitude_mean': magnitudes.mean(),
+        f'{prefix}/magnitude_std': magnitudes.std(),
+        f'{prefix}/feature_std_mean': vectors.std(axis=0).mean(),
+        f'{prefix}/effective_rank': _effective_rank(vectors),
+        f'{prefix}/mean_offdiag_cosine': _mean_offdiag_cosine(vectors),
+    }
+
+
+def _skill_alignment_metrics(delta_reprs, latents, prefix):
+    similarities = delta_reprs @ latents.T
+    positive_scores = jnp.sum(delta_reprs * latents, axis=-1)
+    if similarities.shape[0] > 1:
+        negative_scores = jnp.where(
+            jnp.eye(similarities.shape[0], dtype=bool),
+            -jnp.inf,
+            similarities,
+        )
+        hardest_negative = jnp.max(negative_scores, axis=-1)
+        hardest_negative = jnp.where(jnp.isfinite(hardest_negative), hardest_negative, 0.0)
+    else:
+        hardest_negative = jnp.zeros_like(positive_scores)
+    retrieval = jnp.argmax(similarities, axis=-1) == jnp.arange(similarities.shape[0])
+    return {
+        f'{prefix}/positive_mean': positive_scores.mean(),
+        f'{prefix}/hardest_negative_mean': hardest_negative.mean(),
+        f'{prefix}/margin_mean': (positive_scores - hardest_negative).mean(),
+        f'{prefix}/retrieval_top1': retrieval.mean(),
+    }
 
 
 class GoalConditionedPPOActor(nn.Module):
@@ -216,13 +276,21 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
 
     rng: Any
     network: TrainState
+    repr_state: TrainState
+    sf_state: TrainState
+    alpha_state: TrainState
     target_repr_params: Any
     target_sf_params: Any
     config: Any = nonpytree_field()
 
-    def _representation_delta(self, observations, next_observations, params=None):
-        state_reprs = self.network.select('repr')(observations, params=params)
-        next_state_reprs = self.network.select('repr')(next_observations, params=params)
+    def _alpha(self):
+        return jnp.exp(self.alpha_state())
+
+    def _representation_delta(self, observations, next_observations, params=None, repr_state=None):
+        if repr_state is None:
+            repr_state = self.repr_state
+        state_reprs = repr_state(observations, params=params)
+        next_state_reprs = repr_state(next_observations, params=params)
         if self.config['normalize_repr']:
             state_reprs = _unit_normalize(state_reprs)
             next_state_reprs = _unit_normalize(next_state_reprs)
@@ -231,20 +299,14 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
     def _target_representation_delta(self, observations, next_observations, target_repr_params=None):
         if target_repr_params is None:
             target_repr_params = self.target_repr_params
-        state_reprs = self.network.select('repr')(
-            observations,
-            params=_module_params('repr', target_repr_params),
-        )
-        next_state_reprs = self.network.select('repr')(
-            next_observations,
-            params=_module_params('repr', target_repr_params),
-        )
+        state_reprs = self.repr_state(observations, params=target_repr_params)
+        next_state_reprs = self.repr_state(next_observations, params=target_repr_params)
         if self.config['normalize_repr']:
             state_reprs = _unit_normalize(state_reprs)
             next_state_reprs = _unit_normalize(next_state_reprs)
         return next_state_reprs - state_reprs
 
-    def repr_loss(self, batch, grad_params):
+    def repr_loss(self, batch, grad_params, rng):
         _, _, delta_reprs = self._representation_delta(
             batch['observations'],
             batch['next_observations'],
@@ -253,12 +315,16 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
         latents = batch['latents']
 
         positive_scores = jnp.sum(delta_reprs * latents, axis=-1)
-        negative_scores = delta_reprs @ latents.T
-        negative_scores = jnp.where(
-            jnp.eye(negative_scores.shape[0], dtype=bool),
-            -jnp.inf,
-            negative_scores,
-        )
+        if self.config['sample_new_z']:
+            negative_latents = self.sample_latents(int(self.config['num_negative_z']), seed=rng)
+            negative_scores = delta_reprs @ negative_latents.T
+        else:
+            negative_scores = delta_reprs @ latents.T
+            negative_scores = jnp.where(
+                jnp.eye(negative_scores.shape[0], dtype=bool),
+                -jnp.inf,
+                negative_scores,
+            )
 
         if negative_scores.shape[0] > 1:
             log_sum_exp = jax.nn.logsumexp(negative_scores, axis=-1)
@@ -272,7 +338,8 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
             'repr/log_sum_exp': log_sum_exp.mean(),
         }
 
-    def sf_loss(self, batch, grad_params, actor_params, target_repr_params, target_sf_params, rng):
+    def sf_loss(self, batch, grad_params, actor_params, repr_state, target_repr_params, target_sf_params, rng):
+        del repr_state
         next_dist = self.network.select('actor')(
             batch['next_observations'],
             batch['latents'],
@@ -287,21 +354,26 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
             batch['next_observations'],
             target_repr_params=target_repr_params,
         )
-        target_next_sf = self.network.select('sf')(
+        target_next_sf = self.sf_state(
             batch['next_observations'],
             batch['latents'],
             next_actions,
             goal_encoded=True,
-            params=_module_params('sf', target_sf_params),
+            params=target_sf_params,
         )
         target_next_sf, target_q, _ = _aggregate_successor_features(
             target_next_sf,
             batch['latents'],
             self.config['q_agg'],
         )
-        target_sf = target_delta_reprs + self.config['discount'] * batch['masks'][:, None] * target_next_sf
+        masks = (
+            jnp.ones_like(batch['masks'])
+            if self.config.get('turn_off_dones', False)
+            else batch['masks']
+        )
+        target_sf = target_delta_reprs + self.config['discount'] * masks[:, None] * target_next_sf
 
-        successor_features = self.network.select('sf')(
+        successor_features = self.sf_state(
             batch['observations'],
             batch['latents'],
             batch.get('critic_actions', batch['actions']),
@@ -349,92 +421,189 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
         return self.network.select('value')(observations, latents, goal_encoded=True)
 
     @jax.jit
-    def _update_minibatch(self, network, target_repr_params, target_sf_params, batch, rng):
+    def ppo_loss(self, batch, grad_params, rng):
+        del rng
+        dist = self.network.select('actor')(
+            batch['observations'],
+            batch['latents'],
+            goal_encoded=True,
+            params=grad_params,
+        )
+        new_log_probs = dist.log_prob(batch['actions'])
+        new_values = self.network.select('value')(
+            batch['observations'],
+            batch['latents'],
+            goal_encoded=True,
+            params=grad_params,
+        )
+
+        log_ratio = new_log_probs - batch['log_probs']
+        ratio = jnp.exp(log_ratio)
+
+        advantages = batch['advantages']
+        if self.config['normalize_advantages']:
+            advantages = (advantages - advantages.mean()) / jnp.maximum(advantages.std(), 1e-8)
+
+        pg_loss_1 = -advantages * ratio
+        pg_loss_2 = -advantages * jnp.clip(
+            ratio,
+            1.0 - self.config['clip_coef'],
+            1.0 + self.config['clip_coef'],
+        )
+        policy_loss = jnp.maximum(pg_loss_1, pg_loss_2).mean()
+
+        if self.config['clip_vloss']:
+            value_error = new_values - batch['returns']
+            value_loss_unclipped = jnp.square(value_error)
+            value_pred_clipped = batch['values'] + jnp.clip(
+                new_values - batch['values'],
+                -self.config['clip_coef'],
+                self.config['clip_coef'],
+            )
+            value_loss_clipped = jnp.square(value_pred_clipped - batch['returns'])
+            value_loss = 0.5 * jnp.maximum(value_loss_unclipped, value_loss_clipped).mean()
+        else:
+            value_loss = 0.5 * jnp.square(new_values - batch['returns']).mean()
+
+        if self.config['use_csf_entropy_bonus']:
+            entropy_loss = dist.entropy().mean()
+            entropy_coef = self._alpha()
+        else:
+            entropy_loss = dist.entropy().mean()
+            entropy_coef = jnp.asarray(self.config['ent_coef'], dtype=jnp.float32)
+        loss = policy_loss - entropy_coef * entropy_loss + self.config['vf_coef'] * value_loss
+
+        old_approx_kl = (-log_ratio).mean()
+        approx_kl = ((ratio - 1.0) - log_ratio).mean()
+        clipfrac = jnp.mean(jnp.abs(ratio - 1.0) > self.config['clip_coef'])
+
+        return loss, {
+            'loss': loss,
+            'policy_loss': policy_loss,
+            'value_loss': value_loss,
+            'entropy': entropy_loss,
+            'entropy_coef': entropy_coef,
+            'old_approx_kl': old_approx_kl,
+            'approx_kl': approx_kl,
+            'clipfrac': clipfrac,
+            'std': dist.stddev().mean(),
+        }
+
+    @jax.jit
+    def alpha_loss(self, batch, grad_params, rng):
+        dist = self.network.select('actor')(batch['observations'], batch['latents'], goal_encoded=True)
+        _, log_probs = dist.sample_and_log_prob(seed=rng)
+        log_alpha = self.alpha_state(params=grad_params)
+        loss = -(log_alpha * jax.lax.stop_gradient(log_probs + self.config['target_entropy'])).mean()
+        return loss, {
+            'alpha/loss': loss,
+            'alpha/alpha': jnp.exp(log_alpha),
+            'alpha/log_alpha': log_alpha,
+            'alpha/entropy': -log_probs.mean(),
+        }
+
+    @jax.jit
+    def repr_diagnostics(self, batch, repr_params):
+        raw_deltas = batch['next_observations'] - batch['observations']
+        _, _, delta_reprs = self._representation_delta(
+            batch['observations'],
+            batch['next_observations'],
+            params=repr_params,
+        )
+        info = {}
+        info.update(_diversity_metrics(raw_deltas, 'raw_delta'))
+        info.update(_diversity_metrics(delta_reprs, 'repr_delta'))
+        info.update(_skill_alignment_metrics(delta_reprs, batch['latents'], 'repr_alignment'))
+        return info
+
+    @jax.jit
+    def _update_repr_minibatch(self, repr_state, batch, rng):
+        old_repr_params = repr_state.params
+        repr_state, repr_info = repr_state.apply_loss_fn(
+            loss_fn=lambda grad_params: self.repr_loss(batch, grad_params, rng)
+        )
+        repr_info = {
+            (f'repr/{key}' if key.startswith('grad/') else key): value
+            for key, value in repr_info.items()
+        }
+        repr_update = jax.tree_util.tree_map(lambda new, old: new - old, repr_state.params, old_repr_params)
+        repr_param_norm = _tree_l2_norm(repr_state.params)
+        repr_update_norm = _tree_l2_norm(repr_update)
+        repr_info['repr/update_norm'] = repr_update_norm
+        repr_info['repr/update_to_param_ratio'] = repr_update_norm / jnp.maximum(repr_param_norm, 1e-8)
+        repr_info.update(self.repr_diagnostics(batch, repr_state.params))
+        return repr_state, repr_info
+
+    @jax.jit
+    def _update_sf_minibatch(self, network, repr_state, sf_state, target_repr_params, target_sf_params, batch, rng):
         sf_rng, _ = jax.random.split(rng)
 
-        def loss_fn(grad_params):
-            repr_loss, repr_info = self.repr_loss(batch, grad_params)
-            sf_loss, sf_info = self.sf_loss(
+        sf_state, sf_info = sf_state.apply_loss_fn(
+            loss_fn=lambda grad_params: self.sf_loss(
                 batch,
                 grad_params,
                 network.params,
+                repr_state,
                 target_repr_params,
                 target_sf_params,
                 sf_rng,
             )
-
-            dist = network.select('actor')(batch['observations'], batch['latents'], goal_encoded=True, params=grad_params)
-            new_log_probs = dist.log_prob(batch['actions'])
-            entropy = dist.entropy()
-            new_values = network.select('value')(
-                batch['observations'],
-                batch['latents'],
-                goal_encoded=True,
-                params=grad_params,
-            )
-
-            log_ratio = new_log_probs - batch['log_probs']
-            ratio = jnp.exp(log_ratio)
-
-            advantages = batch['advantages']
-            if self.config['normalize_advantages']:
-                advantages = (advantages - advantages.mean()) / jnp.maximum(advantages.std(), 1e-8)
-
-            pg_loss_1 = -advantages * ratio
-            pg_loss_2 = -advantages * jnp.clip(
-                ratio,
-                1.0 - self.config['clip_coef'],
-                1.0 + self.config['clip_coef'],
-            )
-            policy_loss = jnp.maximum(pg_loss_1, pg_loss_2).mean()
-
-            if self.config['clip_vloss']:
-                value_error = new_values - batch['returns']
-                value_loss_unclipped = jnp.square(value_error)
-                value_pred_clipped = batch['values'] + jnp.clip(
-                    new_values - batch['values'],
-                    -self.config['clip_coef'],
-                    self.config['clip_coef'],
-                )
-                value_loss_clipped = jnp.square(value_pred_clipped - batch['returns'])
-                value_loss = 0.5 * jnp.maximum(value_loss_unclipped, value_loss_clipped).mean()
-            else:
-                value_loss = 0.5 * jnp.square(new_values - batch['returns']).mean()
-
-            entropy_loss = entropy.mean()
-            ppo_loss = policy_loss - self.config['ent_coef'] * entropy_loss + self.config['vf_coef'] * value_loss
-            loss = ppo_loss + repr_loss + sf_loss
-
-            old_approx_kl = (-log_ratio).mean()
-            approx_kl = ((ratio - 1.0) - log_ratio).mean()
-            clipfrac = jnp.mean(jnp.abs(ratio - 1.0) > self.config['clip_coef'])
-
-            info = {
-                'loss': loss,
-                'policy_loss': policy_loss,
-                'value_loss': value_loss,
-                'entropy': entropy_loss,
-                'old_approx_kl': old_approx_kl,
-                'approx_kl': approx_kl,
-                'clipfrac': clipfrac,
-                'std': dist.stddev().mean(),
-            }
-            info.update(repr_info)
-            info.update(sf_info)
-            return loss, info
-
-        new_network, info = network.apply_loss_fn(loss_fn)
-        new_target_repr_params = _update_target_params(
-            new_network.params['modules_repr'],
-            target_repr_params,
-            self.config['tau'],
         )
+        sf_info = {
+            (f'sf/{key}' if key.startswith('grad/') else key): value
+            for key, value in sf_info.items()
+        }
         new_target_sf_params = _update_target_params(
-            new_network.params['modules_sf'],
+            sf_state.params,
             target_sf_params,
             self.config['tau'],
         )
-        return new_network, new_target_repr_params, new_target_sf_params, info
+        return sf_state, new_target_sf_params, sf_info
+
+    @jax.jit
+    def _update_ppo_minibatch(self, network, alpha_state, batch, rng):
+        ppo_rng, alpha_rng = jax.random.split(rng)
+
+        network, ppo_info = network.apply_loss_fn(
+            loss_fn=lambda grad_params: self.ppo_loss(batch, grad_params, ppo_rng)
+        )
+        alpha_info = {}
+        if self.config['use_csf_entropy_bonus']:
+            alpha_state, alpha_info = alpha_state.apply_loss_fn(
+                loss_fn=lambda grad_params: self.alpha_loss(batch, grad_params, alpha_rng)
+            )
+        return network, alpha_state, ppo_info, alpha_info
+
+    @jax.jit
+    def _update_minibatch(self, network, repr_state, sf_state, alpha_state, target_repr_params, target_sf_params, batch, rng):
+        repr_rng, sf_rng, ppo_rng = jax.random.split(rng, 3)
+        repr_state, repr_info = self._update_repr_minibatch(repr_state, batch, repr_rng)
+        new_target_repr_params = _update_target_params(
+            repr_state.params,
+            target_repr_params,
+            self.config['tau'],
+        )
+        sf_state, new_target_sf_params, sf_info = self._update_sf_minibatch(
+            network,
+            repr_state,
+            sf_state,
+            new_target_repr_params,
+            target_sf_params,
+            batch,
+            sf_rng,
+        )
+        network, alpha_state, ppo_info, alpha_info = self._update_ppo_minibatch(network, alpha_state, batch, ppo_rng)
+        ppo_loss = ppo_info['loss']
+        combined_loss = ppo_loss + repr_info['repr/repr_loss'] + sf_info['sf/critic_loss']
+        ppo_info = dict(ppo_info)
+        ppo_info['ppo/loss'] = ppo_loss
+        ppo_info['loss'] = combined_loss
+        info = {}
+        info.update(ppo_info)
+        info.update(repr_info)
+        info.update(sf_info)
+        info.update(alpha_info)
+        return network, repr_state, sf_state, alpha_state, new_target_repr_params, new_target_sf_params, info
 
     def update(self, batch):
         batch_size = int(batch['observations'].shape[0])
@@ -442,11 +611,16 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
         minibatch_size = max(1, batch_size // max(1, num_minibatches))
 
         network = self.network
+        repr_state = self.repr_state
+        sf_state = self.sf_state
+        alpha_state = self.alpha_state
         rng = self.rng
         target_repr_params = self.target_repr_params
         target_sf_params = self.target_sf_params
         metrics = []
         stop_early = False
+        repr_only_epochs = int(self.config.get('repr_update_epochs', self.config['update_epochs']))
+        repr_extra_updates = int(self.config.get('repr_extra_updates', 0))
 
         for _ in range(int(self.config['update_epochs'])):
             rng, perm_rng = jax.random.split(rng)
@@ -455,8 +629,11 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
                 mb_inds = permutation[start:start + minibatch_size]
                 minibatch = jax.tree_util.tree_map(lambda array: array[mb_inds], batch)
                 rng, mb_rng = jax.random.split(rng)
-                network, target_repr_params, target_sf_params, info = self._update_minibatch(
+                network, repr_state, sf_state, alpha_state, target_repr_params, target_sf_params, info = self._update_minibatch(
                     network,
+                    repr_state,
+                    sf_state,
+                    alpha_state,
                     target_repr_params,
                     target_sf_params,
                     minibatch,
@@ -467,8 +644,81 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
                 if self.config['target_kl'] is not None and info_np['approx_kl'] > self.config['target_kl']:
                     stop_early = True
                     break
+                for _ in range(repr_extra_updates):
+                    rng, extra_repr_rng = jax.random.split(rng)
+                    repr_state, repr_info = self._update_repr_minibatch(repr_state, minibatch, extra_repr_rng)
+                    target_repr_params = _update_target_params(
+                        repr_state.params,
+                        target_repr_params,
+                        self.config['tau'],
+                    )
+                    repr_info_np = {key: float(np.asarray(value)) for key, value in repr_info.items()}
+                    extra_metric = dict(info_np)
+                    extra_metric.update(repr_info_np)
+                    extra_metric['ppo/loss'] = 0.0
+                    extra_metric['policy_loss'] = 0.0
+                    extra_metric['value_loss'] = 0.0
+                    extra_metric['entropy'] = 0.0
+                    extra_metric['old_approx_kl'] = 0.0
+                    extra_metric['approx_kl'] = 0.0
+                    extra_metric['clipfrac'] = 0.0
+                    extra_metric['std'] = 0.0
+                    extra_metric['entropy_coef'] = 0.0
+                    extra_metric['alpha/loss'] = 0.0
+                    extra_metric['alpha/alpha'] = 0.0
+                    extra_metric['alpha/log_alpha'] = 0.0
+                    extra_metric['alpha/entropy'] = 0.0
+                    extra_metric['loss'] = (
+                        extra_metric['repr/repr_loss'] + extra_metric['sf/critic_loss']
+                    )
+                    metrics.append(extra_metric)
             if stop_early:
                 break
+
+        extra_repr_epochs = max(repr_only_epochs - int(self.config['update_epochs']), 0)
+        zero_batch_metrics = None
+        for _ in range(extra_repr_epochs):
+            rng, perm_rng = jax.random.split(rng)
+            permutation = np.asarray(jax.random.permutation(perm_rng, batch_size))
+            for start in range(0, batch_size, minibatch_size):
+                mb_inds = permutation[start:start + minibatch_size]
+                minibatch = jax.tree_util.tree_map(lambda array: array[mb_inds], batch)
+                rng, extra_repr_rng = jax.random.split(rng)
+                repr_state, repr_info = self._update_repr_minibatch(repr_state, minibatch, extra_repr_rng)
+                target_repr_params = _update_target_params(
+                    repr_state.params,
+                    target_repr_params,
+                    self.config['tau'],
+                )
+                repr_info_np = {key: float(np.asarray(value)) for key, value in repr_info.items()}
+                if zero_batch_metrics is None:
+                    zero_batch_metrics = {
+                        'ppo/loss': 0.0,
+                        'policy_loss': 0.0,
+                        'value_loss': 0.0,
+                        'entropy': 0.0,
+                        'old_approx_kl': 0.0,
+                        'approx_kl': 0.0,
+                        'clipfrac': 0.0,
+                        'std': 0.0,
+                        'entropy_coef': 0.0,
+                        'alpha/loss': 0.0,
+                        'alpha/alpha': 0.0,
+                        'alpha/log_alpha': 0.0,
+                        'alpha/entropy': 0.0,
+                        'sf/critic_loss': 0.0,
+                        'sf/q_mean': 0.0,
+                        'sf/q_max': 0.0,
+                        'sf/q_min': 0.0,
+                        'sf/target_q_mean': 0.0,
+                        'sf/grad/max': 0.0,
+                        'sf/grad/min': 0.0,
+                        'sf/grad/norm': 0.0,
+                    }
+                extra_metric = dict(zero_batch_metrics)
+                extra_metric.update(repr_info_np)
+                extra_metric['loss'] = extra_metric['repr/repr_loss']
+                metrics.append(extra_metric)
 
         if metrics:
             aggregate = {
@@ -491,6 +741,23 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
                 'repr/repr_loss': 0.0,
                 'repr/inner': 0.0,
                 'repr/log_sum_exp': 0.0,
+                'repr/grad/norm': 0.0,
+                'repr/update_norm': 0.0,
+                'repr/update_to_param_ratio': 0.0,
+                'raw_delta/magnitude_mean': 0.0,
+                'raw_delta/magnitude_std': 0.0,
+                'raw_delta/feature_std_mean': 0.0,
+                'raw_delta/effective_rank': 0.0,
+                'raw_delta/mean_offdiag_cosine': 0.0,
+                'repr_delta/magnitude_mean': 0.0,
+                'repr_delta/magnitude_std': 0.0,
+                'repr_delta/feature_std_mean': 0.0,
+                'repr_delta/effective_rank': 0.0,
+                'repr_delta/mean_offdiag_cosine': 0.0,
+                'repr_alignment/positive_mean': 0.0,
+                'repr_alignment/hardest_negative_mean': 0.0,
+                'repr_alignment/margin_mean': 0.0,
+                'repr_alignment/retrieval_top1': 0.0,
                 'sf/critic_loss': 0.0,
                 'sf/q_mean': 0.0,
                 'sf/q_max': 0.0,
@@ -510,6 +777,9 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
 
         return self.replace(
             network=network,
+            repr_state=repr_state,
+            sf_state=sf_state,
+            alpha_state=alpha_state,
             target_repr_params=target_repr_params,
             target_sf_params=target_sf_params,
             rng=rng,
@@ -540,7 +810,7 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
             encoders['actor'] = GCEncoder(state_encoder=encoder_module())
             encoders['value'] = GCEncoder(state_encoder=encoder_module())
 
-        networks = ModuleDict(
+        network_def = ModuleDict(
             {
                 'actor': GoalConditionedPPOActor(
                     hidden_dims=tuple(config['actor_hidden_dims']),
@@ -551,24 +821,22 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
                     hidden_dims=tuple(config['value_hidden_dims']),
                     gc_encoder=encoders.get('value'),
                 ),
-                'repr': PPORepresentation(
-                    hidden_dims=tuple(config['repr_hidden_dims']),
-                    latent_dim=int(config['latent_dim']),
-                    encoder=encoders.get('repr'),
-                ),
-                'sf': GoalConditionedPPOSuccessorFeature(
-                    hidden_dims=tuple(config['sf_hidden_dims']),
-                    latent_dim=int(config['latent_dim']),
-                    num_ensembles=2,
-                    gc_encoder=encoders.get('sf'),
-                ),
             }
+        )
+        repr_def = PPORepresentation(
+            hidden_dims=tuple(config['repr_hidden_dims']),
+            latent_dim=int(config['latent_dim']),
+            encoder=encoders.get('repr'),
+        )
+        sf_def = GoalConditionedPPOSuccessorFeature(
+            hidden_dims=tuple(config['sf_hidden_dims']),
+            latent_dim=int(config['latent_dim']),
+            num_ensembles=2,
+            gc_encoder=encoders.get('sf'),
         )
         network_args = {
             'actor': (observations, latents, True),
             'value': (observations, latents, True),
-            'repr': (observations,),
-            'sf': (observations, latents, actions, True),
         }
 
         if config.get('anneal_lr', True) and config.get('total_minibatch_updates'):
@@ -580,18 +848,43 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
         else:
             learning_rate = float(config['lr'])
 
-        tx = optax.chain(
+        network_tx = optax.chain(
             optax.clip_by_global_norm(float(config['max_grad_norm'])),
             optax.adam(learning_rate=learning_rate, eps=float(config['adam_eps'])),
         )
-        params = networks.init(init_rng, **network_args)['params']
-        network = TrainState.create(networks, params, tx=tx)
+        repr_tx = optax.chain(
+            optax.clip_by_global_norm(float(config['max_grad_norm'])),
+            optax.adam(learning_rate=float(config.get('repr_lr', config['lr'])), eps=float(config['adam_eps'])),
+        )
+        sf_tx = optax.chain(
+            optax.clip_by_global_norm(float(config['max_grad_norm'])),
+            optax.adam(learning_rate=float(config.get('sf_lr', config['lr'])), eps=float(config['adam_eps'])),
+        )
+        alpha_tx = optax.adam(learning_rate=float(config['lr']), eps=float(config['adam_eps']))
+
+        alpha_def = ScalarParam(init_value=float(jnp.log(config['alpha_init'])))
+        if config.get('target_entropy') is None:
+            config['target_entropy'] = float(-action_dim * config.get('target_entropy_multiplier', 0.5))
+
+        rng, network_rng, repr_rng, sf_rng, alpha_rng = jax.random.split(rng, 5)
+        network_params = network_def.init(network_rng, **network_args)['params']
+        repr_params = repr_def.init(repr_rng, observations)['params']
+        sf_params = sf_def.init(sf_rng, observations, latents, actions, True)['params']
+        alpha_params = alpha_def.init(alpha_rng)['params']
+
+        network = TrainState.create(network_def, network_params, tx=network_tx)
+        repr_state = TrainState.create(repr_def, repr_params, tx=repr_tx)
+        sf_state = TrainState.create(sf_def, sf_params, tx=sf_tx)
+        alpha_state = TrainState.create(alpha_def, alpha_params, tx=alpha_tx)
 
         return cls(
             rng=rng,
             network=network,
-            target_repr_params=params['modules_repr'],
-            target_sf_params=params['modules_sf'],
+            repr_state=repr_state,
+            sf_state=sf_state,
+            alpha_state=alpha_state,
+            target_repr_params=repr_params,
+            target_sf_params=sf_params,
             config=_freeze_config(config),
         )
 
@@ -604,10 +897,10 @@ def get_config():
             adam_eps=1e-5,
             actor_hidden_dims=(64, 64),
             value_hidden_dims=(64, 64),
-            repr_hidden_dims=(64, 64),
-            sf_hidden_dims=(64, 64),
+            repr_hidden_dims=(1024, 1024),
+            sf_hidden_dims=(1024, 1024),
             num_skill_rollouts=8,
-            rollout_horizon=256,
+            rollout_horizon=200,
             num_minibatches=32,
             update_epochs=10,
             anneal_lr=True,
@@ -616,6 +909,7 @@ def get_config():
             clip_coef=0.2,
             clip_vloss=True,
             ent_coef=0.0,
+            use_csf_entropy_bonus=True,
             vf_coef=0.5,
             max_grad_norm=0.5,
             normalize_advantages=True,
@@ -630,6 +924,16 @@ def get_config():
             q_agg='min',
             logsumexp_coef=5.0,
             normalize_repr=False,
+            num_negative_z=256,
+            sample_new_z=True,
+            repr_lr=3e-4,
+            sf_lr=3e-4,
+            repr_extra_updates=0,
+            repr_update_epochs=10,
+            turn_off_dones=True,
+            alpha_init=0.01,
+            target_entropy=ml_collections.config_dict.placeholder(float),
+            target_entropy_multiplier=0.5,
             encoder=ml_collections.config_dict.placeholder(str),
             ant_legacy_reward_override=False,
         )
