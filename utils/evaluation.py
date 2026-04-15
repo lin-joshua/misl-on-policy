@@ -6,8 +6,11 @@ import numpy as np
 from tqdm import trange
 
 
-def supply_rng(f, rng=jax.random.PRNGKey(0)):
+def supply_rng(f, rng=None):
     """Split the RNG key before every call."""
+
+    if rng is None:
+        rng = jax.random.PRNGKey(0)
 
     def wrapped(*args, **kwargs):
         nonlocal rng

@@ -94,11 +94,13 @@ SEEDS_CSV="0"
 CSFPPO_LR="${CSFPPO_LR:-3e-4}"
 CSFPPO_OBSERVATION_NORMALIZER_MODE="${CSFPPO_OBSERVATION_NORMALIZER_MODE:-online}"
 CSFPPO_ROLLOUT_HORIZON="${CSFPPO_ROLLOUT_HORIZON:-200}"
-CSFPPO_NUM_SKILL_ROLLOUTS="${CSFPPO_NUM_SKILL_ROLLOUTS:-16}"
+CSFPPO_NUM_SKILL_ROLLOUTS="${CSFPPO_NUM_SKILL_ROLLOUTS:-64}"
 CSFPPO_SAMPLE_NEW_Z="${CSFPPO_SAMPLE_NEW_Z:-1}"
 CSFPPO_NUM_NEGATIVE_Z="${CSFPPO_NUM_NEGATIVE_Z:-256}"
-CSFPPO_NUM_MINIBATCHES="${CSFPPO_NUM_MINIBATCHES:-32}"
-CSFPPO_UPDATE_EPOCHS="${CSFPPO_UPDATE_EPOCHS:-10}"
+CSFPPO_LOGSUMEXP_COEF="${CSFPPO_LOGSUMEXP_COEF:-2.0}"
+CSFPPO_NUM_MINIBATCHES="${CSFPPO_NUM_MINIBATCHES:-16}"
+CSFPPO_UPDATE_EPOCHS="${CSFPPO_UPDATE_EPOCHS:-3}"
+CSFPPO_TARGET_KL="${CSFPPO_TARGET_KL:-0.01}"
 CSFPPO_REPR_UPDATE_EPOCHS="${CSFPPO_REPR_UPDATE_EPOCHS:-${CSFPPO_UPDATE_EPOCHS}}"
 CSFPPO_REPR_EXTRA_UPDATES="${CSFPPO_REPR_EXTRA_UPDATES:-0}"
 CSFPPO_TAU="${CSFPPO_TAU:-0.005}"
@@ -231,8 +233,8 @@ mkdir -p "${RUN_DIR}"
 export RUN_DIR AGENT_ID ENV_ID SEED TRAIN_STEPS SEED_STEPS EVAL_INTERVAL EVAL_EPISODES
 export WANDB_ENABLED WANDB_PROJECT WANDB_ENTITY WANDB_GROUP WANDB_TAGS WANDB_MODE
 export CSFPPO_LR CSFPPO_OBSERVATION_NORMALIZER_MODE CSFPPO_ROLLOUT_HORIZON
-export CSFPPO_NUM_SKILL_ROLLOUTS CSFPPO_SAMPLE_NEW_Z CSFPPO_NUM_NEGATIVE_Z
-export CSFPPO_NUM_MINIBATCHES CSFPPO_UPDATE_EPOCHS
+export CSFPPO_NUM_SKILL_ROLLOUTS CSFPPO_SAMPLE_NEW_Z CSFPPO_NUM_NEGATIVE_Z CSFPPO_LOGSUMEXP_COEF
+export CSFPPO_NUM_MINIBATCHES CSFPPO_UPDATE_EPOCHS CSFPPO_TARGET_KL
 export CSFPPO_REPR_UPDATE_EPOCHS CSFPPO_REPR_EXTRA_UPDATES CSFPPO_TAU CSFPPO_REPR_LR
 export CSFPPO_USE_CSF_ENTROPY_BONUS CSFPPO_TARGET_ENTROPY_MULTIPLIER
 export CSFPPO_REPR_HIDDEN_DIMS CSFPPO_SF_HIDDEN_DIMS CSFPPO_ACTOR_HIDDEN_DIMS
@@ -256,6 +258,13 @@ def parse_hidden_dims(raw_value: str) -> tuple[int, ...]:
     return tuple(int(item) for item in raw_value.split(',') if item.strip())
 
 
+def parse_optional_float(raw_value: str):
+    raw_value = raw_value.strip()
+    if raw_value == '' or raw_value.lower() in {'none', 'null'}:
+        return None
+    return float(raw_value)
+
+
 run_dir = Path(os.environ['RUN_DIR'])
 agent_config_overrides = None
 if os.environ['AGENT_ID'] == 'csf_ppo':
@@ -266,8 +275,10 @@ if os.environ['AGENT_ID'] == 'csf_ppo':
         'num_skill_rollouts': int(os.environ['CSFPPO_NUM_SKILL_ROLLOUTS']),
         'sample_new_z': parse_bool(os.environ['CSFPPO_SAMPLE_NEW_Z']),
         'num_negative_z': int(os.environ['CSFPPO_NUM_NEGATIVE_Z']),
+        'logsumexp_coef': float(os.environ['CSFPPO_LOGSUMEXP_COEF']),
         'num_minibatches': int(os.environ['CSFPPO_NUM_MINIBATCHES']),
         'update_epochs': int(os.environ['CSFPPO_UPDATE_EPOCHS']),
+        'target_kl': parse_optional_float(os.environ['CSFPPO_TARGET_KL']),
         'repr_update_epochs': int(os.environ['CSFPPO_REPR_UPDATE_EPOCHS']),
         'repr_extra_updates': int(os.environ['CSFPPO_REPR_EXTRA_UPDATES']),
         'tau': float(os.environ['CSFPPO_TAU']),
