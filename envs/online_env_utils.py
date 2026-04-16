@@ -135,6 +135,18 @@ def _wrap_common(env, frame_stack, coord_rounding_decimals, seed, max_episode_st
     return env
 
 
+def _apply_reset_noise_options(env, env_options):
+    if not env_options:
+        return env
+    if 'reset_position_noise_base_scale' in env_options:
+        env.RESET_NOISE_BASE_SCALE = float(env_options['reset_position_noise_base_scale'])
+    if 'reset_position_noise_target_scale' in env_options:
+        env.RESET_NOISE_TARGET_SCALE = float(env_options['reset_position_noise_target_scale'])
+    if 'reset_position_noise_target_step' in env_options:
+        env.RESET_NOISE_TARGET_STEP = float(env_options['reset_position_noise_target_step'])
+    return env
+
+
 def _make_ant(seed, agent_id=None, env_options=None):
     from envs.mujoco.ant_env import AntEnv
 
@@ -142,6 +154,7 @@ def _make_ant(seed, agent_id=None, env_options=None):
     env_options = {} if env_options is None else dict(env_options)
     legacy_reward_override = env_options.get('ant_legacy_reward_override', agent_id != 'ppo')
     env = AntEnv(legacy_reward_override=legacy_reward_override)
+    env = _apply_reset_noise_options(env, env_options)
     max_episode_steps = env_options.get('rollout_horizon', 1000 if agent_id == 'ppo' else 200)
     return env, max_episode_steps
 
@@ -152,6 +165,7 @@ def _make_half_cheetah(seed, agent_id=None, env_options=None):
     del seed
     env_options = {} if env_options is None else dict(env_options)
     env = HalfCheetahEnv()
+    env = _apply_reset_noise_options(env, env_options)
     max_episode_steps = env_options.get('rollout_horizon', 1000 if agent_id == 'ppo' else 200)
     return env, max_episode_steps
 

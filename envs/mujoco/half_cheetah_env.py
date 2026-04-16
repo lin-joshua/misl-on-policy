@@ -125,8 +125,18 @@ class HalfCheetahEnv(MujocoTrait, MujocoEnv, utils.EzPickle):
             qpos = self.init_qpos.copy()
             qvel = self.init_qvel.copy()
         else:
-            qpos = self.init_qpos + self.np_random.uniform(low=-0.1, high=0.1, size=self.model.nq)
-            qvel = self.init_qvel + self.np_random.standard_normal(self.model.nv) * 0.1
+            base_noise_scale = self.RESET_NOISE_BASE_SCALE
+            position_noise_scale = self.get_reset_noise_scale()
+            qpos = self.init_qpos + self.np_random.uniform(
+                low=-base_noise_scale,
+                high=base_noise_scale,
+                size=self.model.nq,
+            )
+            qpos[0] = self.init_qpos[0] + self.np_random.uniform(
+                low=-position_noise_scale,
+                high=position_noise_scale,
+            )
+            qvel = self.init_qvel + self.np_random.standard_normal(self.model.nv) * base_noise_scale
         self.set_state(qpos, qvel)
         return self._get_obs()
 

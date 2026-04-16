@@ -85,11 +85,18 @@ class BenchmarkLauncherTest(unittest.TestCase):
                 seed_steps=1,
                 eval_interval=1,
                 eval_episodes=1,
-                agent_config_overrides={'rollout_horizon': 200, 'num_skill_rollouts': 8},
+                agent_config_overrides={
+                    'rollout_horizon': 200,
+                    'num_skill_rollouts': 8,
+                    'normalize_rewards': False,
+                },
             )
 
             payload = json.loads(Path(jobs[0].run_config_path).read_text())
-            self.assertEqual(payload['agent_config_overrides'], {'rollout_horizon': 200, 'num_skill_rollouts': 8})
+            self.assertEqual(
+                payload['agent_config_overrides'],
+                {'rollout_horizon': 200, 'num_skill_rollouts': 8, 'normalize_rewards': False},
+            )
 
     def test_spawn_local_job_defaults_to_cpu_without_explicit_device(self):
         with tempfile.TemporaryDirectory() as tmpdir:

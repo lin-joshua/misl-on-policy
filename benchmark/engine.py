@@ -286,7 +286,27 @@ def _resolve_env_options(config):
         options['rollout_horizon'] = int(config['rollout_horizon'])
     if 'ant_legacy_reward_override' in config:
         options['ant_legacy_reward_override'] = bool(config['ant_legacy_reward_override'])
+    if 'reset_position_noise_base_scale' in config:
+        options['reset_position_noise_base_scale'] = float(config['reset_position_noise_base_scale'])
+    if 'reset_position_noise_target_scale' in config:
+        options['reset_position_noise_target_scale'] = float(config['reset_position_noise_target_scale'])
+    if 'reset_position_noise_target_step' in config:
+        options['reset_position_noise_target_step'] = float(config['reset_position_noise_target_step'])
     return options or None
+
+
+def _set_reset_noise_step(env, step: int | float):
+    step_value = float(step)
+    env_call = getattr(env, 'call', None)
+    if callable(env_call):
+        try:
+            env_call('set_reset_noise_step', step_value)
+            return
+        except (AttributeError, TypeError, ValueError, NotImplementedError):
+            pass
+    setter = getattr(env, 'set_reset_noise_step', None)
+    if callable(setter):
+        setter(step_value)
 
 
 def _log_eval_metrics(
@@ -298,6 +318,7 @@ def _log_eval_metrics(
     step: int,
     env_options=None,
 ):
+    _set_reset_noise_step(eval_env, step)
     eval_metrics = {}
     eval_info, trajs, _ = evaluate(
         agent=agent,
@@ -428,6 +449,7 @@ def _run_on_policy_experiment(
                 obs_buffer[rollout_step] = observations
                 dones_buffer[rollout_step] = next_dones
 
+                _set_reset_noise_step(collection_env, global_step + num_envs)
                 expl_rng, action_rng = jax.random.split(expl_rng)
                 if use_latent_on_policy:
                     latents_buffer[rollout_step] = latents
@@ -886,6 +908,7 @@ def run_single_experiment(run_config: RunConfig):
     while step < run_config.train_steps:
         if use_vector_env and run_config.train_steps - step >= num_workers:
             vector_batch_start_step = step
+            _set_reset_noise_step(collection_env, step + num_workers)
             actions = sample_actions(observations, latents, step + 1)
             next_raw_observations, rewards, terminated, truncated, infos = collection_env.step(actions)
             next_observations = _normalize_observation(observation_normalizer, next_raw_observations)
@@ -932,6 +955,7 @@ def run_single_experiment(run_config: RunConfig):
             active_env = env if use_vector_env else collection_env
             active_observations = serial_observations if use_vector_env else observations
             active_latents = serial_latents if use_vector_env else latents
+            _set_reset_noise_step(active_env, step + 1)
             actions = sample_actions(active_observations, active_latents, step + 1)
             action = np.asarray(actions[0])
             next_raw_observation, reward, terminated, truncated, info = active_env.step(action)

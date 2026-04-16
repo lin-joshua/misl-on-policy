@@ -1,4 +1,5 @@
 from collections import OrderedDict
+import math
 
 import numpy as np
 from gym import spaces
@@ -21,6 +22,24 @@ def convert_observation_to_space(observation):
 
 
 class MujocoTrait:
+    RESET_NOISE_BASE_SCALE = 0.1
+    RESET_NOISE_TARGET_SCALE = 5.0
+    RESET_NOISE_TARGET_STEP = 10_000_000.0
+
+    def set_reset_noise_step(self, step):
+        self._reset_noise_step = float(step)
+
+    def get_reset_noise_step(self):
+        return float(getattr(self, '_reset_noise_step', 0.0))
+
+    def get_reset_noise_scale(self):
+        return scheduled_reset_noise_scale(
+            self.get_reset_noise_step(),
+            start_scale=self.RESET_NOISE_BASE_SCALE,
+            target_scale=self.RESET_NOISE_TARGET_SCALE,
+            target_step=self.RESET_NOISE_TARGET_STEP,
+        )
+
     def _set_action_space(self):
         bounds = self.model.actuator_ctrlrange.copy().astype(np.float32)
         low, high = bounds.T
@@ -112,3 +131,22 @@ class MujocoTrait:
             })
 
         return eval_metrics
+
+
+def scheduled_reset_noise_scale(
+    step,
+    *,
+    start_scale=0.1,
+    target_scale=5.0,
+    target_step=10_000_000.0,
+):
+    step = max(0.0, float(step))
+    start_scale = float(start_scale)
+    target_scale = float(target_scale)
+    target_step = float(target_step)
+    if start_scale <= 0.0 or target_scale <= 0.0:
+        raise ValueError('Reset noise scales must be positive.')
+    if target_step <= 0.0:
+        raise ValueError('Reset noise target step must be positive.')
+    growth_rate = math.log(target_scale / start_scale) / target_step
+    return start_scale * math.exp(growth_rate * step)

@@ -216,8 +216,19 @@ class AntEnv(MujocoTrait, MujocoEnv, utils.EzPickle):
             qpos = self.init_qpos.copy()
             qvel = self.init_qvel.copy()
         else:
-            qpos = self.init_qpos + self.np_random.uniform(size=self.model.nq, low=-0.1, high=0.1)
-            qvel = self.init_qvel + self.np_random.standard_normal(self.model.nv) * 0.1
+            base_noise_scale = self.RESET_NOISE_BASE_SCALE
+            position_noise_scale = self.get_reset_noise_scale()
+            qpos = self.init_qpos + self.np_random.uniform(
+                size=self.model.nq,
+                low=-base_noise_scale,
+                high=base_noise_scale,
+            )
+            qpos[:2] = self.init_qpos[:2] + self.np_random.uniform(
+                size=2,
+                low=-position_noise_scale,
+                high=position_noise_scale,
+            )
+            qvel = self.init_qvel + self.np_random.standard_normal(self.model.nv) * base_noise_scale
 
         if not self._original_env:
             qpos[15:] = self.init_qpos[15:]

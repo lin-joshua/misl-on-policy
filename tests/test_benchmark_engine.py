@@ -11,7 +11,7 @@ import gymnasium
 import numpy as np
 from gymnasium import spaces
 
-from benchmark.engine import RunConfig, _log_eval_metrics, _maybe_create_online_observation_normalizer, run_single_experiment
+from benchmark.engine import RunConfig, _log_eval_metrics, _maybe_create_online_observation_normalizer, _set_reset_noise_step, run_single_experiment
 from benchmark.registry import ENV_SPECS
 from utils.state_normalizer import OnlineObservationNormalizer
 
@@ -301,6 +301,32 @@ class _FakeCSFPPOAgent:
         }
 
 
+class BenchmarkEngineHelpersTest(unittest.TestCase):
+    def test_set_reset_noise_step_prefers_vector_call(self):
+        class _VectorEnv:
+            def __init__(self):
+                self.calls = []
+
+            def call(self, name, step):
+                self.calls.append((name, step))
+
+        env = _VectorEnv()
+        _set_reset_noise_step(env, 123)
+        self.assertEqual(env.calls, [('set_reset_noise_step', 123.0)])
+
+    def test_set_reset_noise_step_falls_back_to_direct_setter(self):
+        class _Env:
+            def __init__(self):
+                self.steps = []
+
+            def set_reset_noise_step(self, step):
+                self.steps.append(step)
+
+        env = _Env()
+        _set_reset_noise_step(env, 456)
+        self.assertEqual(env.steps, [456.0])
+
+
 class BenchmarkEngineWarmupTest(unittest.TestCase):
     def test_latent_agents_collect_policy_actions_during_seed_warmup(self):
         train_env = _FakeEnv()
@@ -562,6 +588,9 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
                         'normalize_observations': True,
                         'observation_normalizer_mode': 'preset',
                         'ant_legacy_reward_override': False,
+                        'reset_position_noise_base_scale': 0.2,
+                        'reset_position_noise_target_scale': 3.0,
+                        'reset_position_noise_target_step': 2_000_000,
                     },
                 ),
                 mock.patch.dict('benchmark.engine.agent_classes', {'csf_ppo': _FakeCSFPPOAgent}, clear=False),
@@ -642,6 +671,9 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
                         'normalize_observations': True,
                         'observation_normalizer_mode': 'preset',
                         'ant_legacy_reward_override': False,
+                        'reset_position_noise_base_scale': 0.2,
+                        'reset_position_noise_target_scale': 3.0,
+                        'reset_position_noise_target_step': 2_000_000,
                     },
                 ),
                 mock.patch.dict('benchmark.engine.agent_classes', {'csf_ppo': _FakeCSFPPOAgent}, clear=False),
@@ -653,7 +685,13 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
                 run_single_experiment(run_config)
 
         self.assertGreaterEqual(len(env_option_calls), 3)
-        expected = {'rollout_horizon': 321, 'ant_legacy_reward_override': False}
+        expected = {
+            'rollout_horizon': 321,
+            'ant_legacy_reward_override': False,
+            'reset_position_noise_base_scale': 0.2,
+            'reset_position_noise_target_scale': 3.0,
+            'reset_position_noise_target_step': 2_000_000.0,
+        }
         self.assertEqual(env_option_calls[0], expected)
         self.assertEqual(env_option_calls[1], expected)
         self.assertEqual(env_option_calls[2], expected)

@@ -97,6 +97,54 @@ class CSFPPOAgentTest(unittest.TestCase):
             self.assertIn(key, info)
             self.assertTrue(np.isfinite(float(info[key])))
 
+    def test_update_uses_fixed_entropy_coefficient_when_enabled(self):
+        config = get_config()
+        config['encoder'] = None
+        config['latent_dim'] = 2
+        config['total_minibatch_updates'] = 10
+        config['use_csf_entropy_bonus'] = False
+        config['ent_coef'] = 0.123
+        example_batch = {
+            'observations': np.zeros((4, 3), dtype=np.float32),
+            'actions': np.zeros((4, 2), dtype=np.float32),
+            'next_observations': np.zeros((4, 3), dtype=np.float32),
+            'latents': np.zeros((4, 2), dtype=np.float32),
+        }
+        agent = CSFPPOAgent.create(0, example_batch, config)
+
+        batch_size = 64
+        observations = np.zeros((batch_size, 3), dtype=np.float32)
+        next_observations = np.ones((batch_size, 3), dtype=np.float32)
+        latents = np.tile(np.array([[1.0, 0.0]], dtype=np.float32), (batch_size, 1))
+
+        sampled_actions, sampled_log_probs, sampled_values = agent.sample_actions_and_values(
+            observations,
+            latents,
+            seed=jax.random.PRNGKey(4),
+        )
+        actions = np.asarray(sampled_actions, dtype=np.float32)
+        log_probs = np.asarray(sampled_log_probs, dtype=np.float32)
+        values = np.asarray(sampled_values, dtype=np.float32)
+
+        batch = {
+            'observations': observations,
+            'next_observations': next_observations,
+            'actions': actions,
+            'critic_actions': np.clip(actions, -1.0, 1.0),
+            'latents': latents,
+            'log_probs': log_probs,
+            'advantages': np.linspace(-1.0, 1.0, batch_size, dtype=np.float32),
+            'returns': np.linspace(-0.5, 0.5, batch_size, dtype=np.float32),
+            'values': values,
+            'intrinsic_rewards': np.zeros(batch_size, dtype=np.float32),
+            'masks': np.ones(batch_size, dtype=np.float32),
+        }
+
+        _, info = agent.update(batch)
+
+        self.assertAlmostEqual(float(info['entropy_coef']), 0.123, places=6)
+        self.assertNotIn('alpha/alpha', info)
+
 
 if __name__ == '__main__':
     unittest.main()

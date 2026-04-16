@@ -1,7 +1,8 @@
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from envs.online_env_utils import make_online_env
+from envs.online_env_utils import _apply_reset_noise_options, make_online_env
 
 
 class OnlineEnvUtilsTest(unittest.TestCase):
@@ -54,7 +55,7 @@ class OnlineEnvUtilsTest(unittest.TestCase):
         self.assertEqual(wrap_common.call_args.kwargs['max_episode_steps'], 200)
 
     def test_ant_env_options_override_reward_and_horizon(self):
-        fake_env = object()
+        fake_env = SimpleNamespace()
 
         with (
             mock.patch('envs.online_env_utils._make_ant', return_value=(fake_env, 321)) as make_ant,
@@ -74,6 +75,22 @@ class OnlineEnvUtilsTest(unittest.TestCase):
             env_options={'rollout_horizon': 321, 'ant_legacy_reward_override': True},
         )
         self.assertEqual(wrap_common.call_args.kwargs['max_episode_steps'], 321)
+
+    def test_ant_env_options_override_reset_position_noise_schedule(self):
+        fake_env = SimpleNamespace()
+        env = _apply_reset_noise_options(
+            fake_env,
+            {
+                'reset_position_noise_base_scale': 0.2,
+                'reset_position_noise_target_scale': 3.0,
+                'reset_position_noise_target_step': 2_000_000,
+            },
+        )
+
+        self.assertIs(env, fake_env)
+        self.assertEqual(fake_env.RESET_NOISE_BASE_SCALE, 0.2)
+        self.assertEqual(fake_env.RESET_NOISE_TARGET_SCALE, 3.0)
+        self.assertEqual(fake_env.RESET_NOISE_TARGET_STEP, 2_000_000.0)
 
     def test_half_cheetah_env_options_override_horizon(self):
         fake_env = object()
