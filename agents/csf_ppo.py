@@ -931,6 +931,7 @@ def get_config():
             repr_extra_updates=0,
             repr_update_epochs=10,
             turn_off_dones=True,
+            use_csf_skill_treatment=False,
             alpha_init=0.01,
             target_entropy=ml_collections.config_dict.placeholder(float),
             target_entropy_multiplier=0.5,

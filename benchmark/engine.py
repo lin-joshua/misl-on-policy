@@ -214,6 +214,10 @@ def _resolve_training_schedule(run_config: RunConfig, env_spec):
     return UpdateSchedule(updates_per_step=get_updates_per_env_step(env_spec.env_id))
 
 
+def _use_episode_skill_treatment_for_on_policy_latents(config) -> bool:
+    return bool(config.get('use_csf_skill_treatment', False))
+
+
 def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed, agent_id=None, env_options=None):
     return partial(
         make_online_env,
@@ -417,6 +421,11 @@ def _run_on_policy_experiment(
     next_log_step = run_config.log_interval
     next_eval_step = run_config.eval_interval
     total_rollouts = max(1, int(np.ceil(run_config.train_steps / max(1, num_envs * rollout_steps))))
+    use_episode_skill_treatment = use_latent_on_policy and _use_episode_skill_treatment_for_on_policy_latents(config)
+    latents = None
+    if use_episode_skill_treatment:
+        expl_rng, latent_rng = jax.random.split(expl_rng)
+        latents = _mutable_array(agent.sample_latents(num_envs, seed=latent_rng))
 
     def add_exploration_metrics(info):
         for key, value in flatten_scalars(info).items():
@@ -439,10 +448,10 @@ def _run_on_policy_experiment(
             values_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
             masks_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
             intrinsic_rewards_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
-            latents = None
             if use_latent_on_policy:
-                expl_rng, latent_rng = jax.random.split(expl_rng)
-                latents = np.asarray(agent.sample_latents(num_envs, seed=latent_rng), dtype=np.float32)
+                if not use_episode_skill_treatment:
+                    expl_rng, latent_rng = jax.random.split(expl_rng)
+                    latents = np.asarray(agent.sample_latents(num_envs, seed=latent_rng), dtype=np.float32)
                 latents_buffer = np.zeros((current_rollout_steps, num_envs, latents.shape[-1]), dtype=np.float32)
 
             for rollout_step in range(current_rollout_steps):
@@ -506,6 +515,17 @@ def _run_on_policy_experiment(
                             },
                             step=global_step + num_envs,
                         )
+
+                if use_episode_skill_treatment:
+                    done_indices = np.flatnonzero(next_dones)
+                    has_future_collection_step = (
+                        rollout_step + 1 < current_rollout_steps
+                        or global_step + num_envs < run_config.train_steps
+                    )
+                    if done_indices.size > 0 and has_future_collection_step:
+                        expl_rng, latent_rng = jax.random.split(expl_rng)
+                        next_episode_latents = _mutable_array(agent.sample_latents(len(done_indices), seed=latent_rng))
+                        latents[done_indices] = next_episode_latents
 
                 observations = _normalize_observation(observation_normalizer, next_raw_observations, update=True)
                 global_step += num_envs

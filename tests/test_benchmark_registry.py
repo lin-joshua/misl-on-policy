@@ -79,6 +79,7 @@ class BenchmarkRegistryTest(unittest.TestCase):
         self.assertEqual(config['clip_rewards'], 10.0)
         self.assertEqual(config['observation_normalizer_mode'], 'online')
         self.assertTrue(config['turn_off_dones'])
+        self.assertFalse(config['use_csf_skill_treatment'])
         self.assertFalse(config['ant_legacy_reward_override'])
 
     def test_metra_paper_network_defaults(self):
