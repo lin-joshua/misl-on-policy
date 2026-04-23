@@ -88,6 +88,64 @@ def _mean_offdiag_cosine(vectors):
     return (cosine * mask_f).sum() / jnp.maximum(mask_f.sum(), 1.0)
 
 
+def _to_float_metrics(info):
+    return {key: float(np.asarray(value)) for key, value in info.items()}
+
+
+def _default_update_metrics():
+    return {
+        'loss': 0.0,
+        'ppo/loss': 0.0,
+        'policy_loss': 0.0,
+        'value_loss': 0.0,
+        'entropy': 0.0,
+        'entropy_coef': 0.0,
+        'old_approx_kl': 0.0,
+        'approx_kl': 0.0,
+        'clipfrac': 0.0,
+        'std': 0.0,
+        'alpha/loss': 0.0,
+        'alpha/alpha': 0.0,
+        'alpha/log_alpha': 0.0,
+        'alpha/entropy': 0.0,
+        'repr/repr_loss': 0.0,
+        'repr/inner': 0.0,
+        'repr/log_sum_exp': 0.0,
+        'repr/update_norm': 0.0,
+        'repr/update_to_param_ratio': 0.0,
+        'raw_delta/magnitude_mean': 0.0,
+        'raw_delta/magnitude_std': 0.0,
+        'raw_delta/feature_std_mean': 0.0,
+        'raw_delta/effective_rank': 0.0,
+        'raw_delta/mean_offdiag_cosine': 0.0,
+        'repr_delta/magnitude_mean': 0.0,
+        'repr_delta/magnitude_std': 0.0,
+        'repr_delta/feature_std_mean': 0.0,
+        'repr_delta/effective_rank': 0.0,
+        'repr_delta/mean_offdiag_cosine': 0.0,
+        'repr_alignment/positive_mean': 0.0,
+        'repr_alignment/hardest_negative_mean': 0.0,
+        'repr_alignment/margin_mean': 0.0,
+        'repr_alignment/retrieval_top1': 0.0,
+        'sf/critic_loss': 0.0,
+        'sf/q_mean': 0.0,
+        'sf/q_max': 0.0,
+        'sf/q_min': 0.0,
+        'sf/target_q_mean': 0.0,
+        'explained_variance': 0.0,
+        'num_minibatches': 0.0,
+        'stopped_early': 0.0,
+        'intrinsic_reward_mean': 0.0,
+        'advantages_mean': 0.0,
+        'returns_mean': 0.0,
+        'replay/size': 0.0,
+        'replay/unique_bin_count': 0.0,
+        'aux/repr_updates_run': 0.0,
+        'aux/sf_updates_run': 0.0,
+        'warm_start/steps_completed': 0.0,
+    }
+
+
 def _diversity_metrics(vectors, prefix):
     magnitudes = jnp.linalg.norm(vectors, axis=-1)
     return {
@@ -605,7 +663,7 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
         info.update(alpha_info)
         return network, repr_state, sf_state, alpha_state, new_target_repr_params, new_target_sf_params, info
 
-    def update(self, batch):
+    def _update_joint_rollout_batch(self, batch):
         batch_size = int(batch['observations'].shape[0])
         num_minibatches = min(int(self.config['num_minibatches']), batch_size)
         minibatch_size = max(1, batch_size // max(1, num_minibatches))
@@ -639,7 +697,7 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
                     minibatch,
                     mb_rng,
                 )
-                info_np = {key: float(np.asarray(value)) for key, value in info.items()}
+                info_np = _to_float_metrics(info)
                 metrics.append(info_np)
                 if self.config['target_kl'] is not None and info_np['approx_kl'] > self.config['target_kl']:
                     stop_early = True
@@ -652,7 +710,7 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
                         target_repr_params,
                         self.config['tau'],
                     )
-                    repr_info_np = {key: float(np.asarray(value)) for key, value in repr_info.items()}
+                    repr_info_np = _to_float_metrics(repr_info)
                     extra_metric = dict(info_np)
                     extra_metric.update(repr_info_np)
                     extra_metric['ppo/loss'] = 0.0
@@ -690,7 +748,7 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
                     target_repr_params,
                     self.config['tau'],
                 )
-                repr_info_np = {key: float(np.asarray(value)) for key, value in repr_info.items()}
+                repr_info_np = _to_float_metrics(repr_info)
                 if zero_batch_metrics is None:
                     zero_batch_metrics = {
                         'ppo/loss': 0.0,
@@ -720,50 +778,10 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
                 extra_metric['loss'] = extra_metric['repr/repr_loss']
                 metrics.append(extra_metric)
 
+        aggregate = _default_update_metrics()
         if metrics:
-            aggregate = {
-                key: float(np.mean([metric[key] for metric in metrics]))
-                for key in metrics[0]
-            }
-        else:
-            aggregate = {
-                'loss': 0.0,
-                'policy_loss': 0.0,
-                'value_loss': 0.0,
-                'entropy': 0.0,
-                'old_approx_kl': 0.0,
-                'approx_kl': 0.0,
-                'clipfrac': 0.0,
-                'std': 0.0,
-                'grad/max': 0.0,
-                'grad/min': 0.0,
-                'grad/norm': 0.0,
-                'repr/repr_loss': 0.0,
-                'repr/inner': 0.0,
-                'repr/log_sum_exp': 0.0,
-                'repr/grad/norm': 0.0,
-                'repr/update_norm': 0.0,
-                'repr/update_to_param_ratio': 0.0,
-                'raw_delta/magnitude_mean': 0.0,
-                'raw_delta/magnitude_std': 0.0,
-                'raw_delta/feature_std_mean': 0.0,
-                'raw_delta/effective_rank': 0.0,
-                'raw_delta/mean_offdiag_cosine': 0.0,
-                'repr_delta/magnitude_mean': 0.0,
-                'repr_delta/magnitude_std': 0.0,
-                'repr_delta/feature_std_mean': 0.0,
-                'repr_delta/effective_rank': 0.0,
-                'repr_delta/mean_offdiag_cosine': 0.0,
-                'repr_alignment/positive_mean': 0.0,
-                'repr_alignment/hardest_negative_mean': 0.0,
-                'repr_alignment/margin_mean': 0.0,
-                'repr_alignment/retrieval_top1': 0.0,
-                'sf/critic_loss': 0.0,
-                'sf/q_mean': 0.0,
-                'sf/q_max': 0.0,
-                'sf/q_min': 0.0,
-                'sf/target_q_mean': 0.0,
-            }
+            for key in metrics[0]:
+                aggregate[key] = float(np.mean([metric[key] for metric in metrics]))
 
         y_pred = np.asarray(batch['values'])
         y_true = np.asarray(batch['returns'])
@@ -784,6 +802,154 @@ class CSFPPOAgent(flax.struct.PyTreeNode):
             target_sf_params=target_sf_params,
             rng=rng,
         ), aggregate
+
+    def _update_separated(
+        self,
+        rollout_batch,
+        *,
+        repr_batches,
+        sf_batches,
+        run_ppo: bool,
+        replay_size: int,
+        replay_unique_bin_count: int,
+        warm_start_steps_completed: int,
+    ):
+        network = self.network
+        repr_state = self.repr_state
+        sf_state = self.sf_state
+        alpha_state = self.alpha_state
+        target_repr_params = self.target_repr_params
+        target_sf_params = self.target_sf_params
+        rng = self.rng
+        metric_lists = {}
+        stop_early = False
+
+        def record(info):
+            for key, value in info.items():
+                metric_lists.setdefault(key, []).append(float(value))
+
+        if run_ppo:
+            if rollout_batch is None:
+                raise ValueError('`rollout_batch` is required when `run_ppo=True`.')
+            batch_size = int(rollout_batch['observations'].shape[0])
+            num_minibatches = min(int(self.config['num_minibatches']), batch_size)
+            minibatch_size = max(1, batch_size // max(1, num_minibatches))
+            for _ in range(int(self.config['update_epochs'])):
+                rng, perm_rng = jax.random.split(rng)
+                permutation = np.asarray(jax.random.permutation(perm_rng, batch_size))
+                for start in range(0, batch_size, minibatch_size):
+                    mb_inds = permutation[start:start + minibatch_size]
+                    minibatch = jax.tree_util.tree_map(lambda array: array[mb_inds], rollout_batch)
+                    rng, mb_rng = jax.random.split(rng)
+                    network, alpha_state, ppo_info, alpha_info = self._update_ppo_minibatch(
+                        network,
+                        alpha_state,
+                        minibatch,
+                        mb_rng,
+                    )
+                    ppo_metrics = _to_float_metrics(ppo_info)
+                    ppo_metrics['ppo/loss'] = ppo_metrics['loss']
+                    record(ppo_metrics)
+                    if alpha_info:
+                        record(_to_float_metrics(alpha_info))
+                    if self.config['target_kl'] is not None and ppo_metrics['approx_kl'] > self.config['target_kl']:
+                        stop_early = True
+                        break
+                if stop_early:
+                    break
+
+        for repr_batch in repr_batches:
+            rng, repr_rng = jax.random.split(rng)
+            repr_state, repr_info = self._update_repr_minibatch(repr_state, repr_batch, repr_rng)
+            target_repr_params = _update_target_params(
+                repr_state.params,
+                target_repr_params,
+                self.config['tau'],
+            )
+            record(_to_float_metrics(repr_info))
+
+        for sf_batch in sf_batches:
+            rng, sf_rng = jax.random.split(rng)
+            sf_state, target_sf_params, sf_info = self._update_sf_minibatch(
+                network,
+                repr_state,
+                sf_state,
+                target_repr_params,
+                target_sf_params,
+                sf_batch,
+                sf_rng,
+            )
+            record(_to_float_metrics(sf_info))
+
+        aggregate = _default_update_metrics()
+        for key, values in metric_lists.items():
+            aggregate[key] = float(np.mean(values))
+        aggregate['loss'] = (
+            aggregate.get('ppo/loss', 0.0)
+            + aggregate.get('repr/repr_loss', 0.0)
+            + aggregate.get('sf/critic_loss', 0.0)
+        )
+        if run_ppo:
+            y_pred = np.asarray(rollout_batch['values'])
+            y_true = np.asarray(rollout_batch['returns'])
+            var_y = float(np.var(y_true))
+            aggregate['explained_variance'] = (
+                float('nan') if var_y == 0.0 else 1.0 - float(np.var(y_true - y_pred) / var_y)
+            )
+            aggregate['intrinsic_reward_mean'] = float(np.asarray(rollout_batch.get('intrinsic_rewards', 0.0)).mean())
+            aggregate['advantages_mean'] = float(np.asarray(rollout_batch['advantages']).mean())
+            aggregate['returns_mean'] = float(np.asarray(rollout_batch['returns']).mean())
+        aggregate['num_minibatches'] = float(
+            (len(metric_lists.get('ppo/loss', [])) if run_ppo else 0)
+            + len(repr_batches)
+            + len(sf_batches)
+        )
+        aggregate['stopped_early'] = float(stop_early)
+        aggregate['replay/size'] = float(replay_size)
+        aggregate['replay/unique_bin_count'] = float(replay_unique_bin_count)
+        aggregate['aux/repr_updates_run'] = float(len(repr_batches))
+        aggregate['aux/sf_updates_run'] = float(len(sf_batches))
+        aggregate['warm_start/steps_completed'] = float(warm_start_steps_completed)
+
+        return self.replace(
+            network=network,
+            repr_state=repr_state,
+            sf_state=sf_state,
+            alpha_state=alpha_state,
+            target_repr_params=target_repr_params,
+            target_sf_params=target_sf_params,
+            rng=rng,
+        ), aggregate
+
+    def update(
+        self,
+        batch=None,
+        *,
+        repr_batches=None,
+        sf_batches=None,
+        run_ppo: bool = True,
+        replay_size: int = 0,
+        replay_unique_bin_count: int = 0,
+        warm_start_steps_completed: int = 0,
+    ):
+        repr_batches = list(repr_batches or [])
+        sf_batches = list(sf_batches or [])
+        if (
+            self.config.get('aux_replay_mode', 'none') == 'none'
+            and run_ppo
+            and not repr_batches
+            and not sf_batches
+        ):
+            return self._update_joint_rollout_batch(batch)
+        return self._update_separated(
+            batch,
+            repr_batches=repr_batches,
+            sf_batches=sf_batches,
+            run_ppo=run_ppo,
+            replay_size=replay_size,
+            replay_unique_bin_count=replay_unique_bin_count,
+            warm_start_steps_completed=warm_start_steps_completed,
+        )
 
     @partial(jax.jit, static_argnames=('batch_size',))
     def sample_latents(self, batch_size, seed):
@@ -930,6 +1096,16 @@ def get_config():
             sf_lr=3e-4,
             repr_extra_updates=0,
             repr_update_epochs=10,
+            aux_replay_mode='none',
+            aux_replay_size=100000,
+            aux_replay_batch_size=256,
+            aux_replay_min_size=4096,
+            aux_replay_priority_alpha=0.5,
+            aux_replay_priority_epsilon=1.0,
+            aux_repr_updates_per_rollout=0,
+            aux_sf_updates_per_rollout=0,
+            warm_start_steps=0,
+            warm_start_policy='random',
             turn_off_dones=True,
             use_csf_skill_treatment=False,
             alpha_init=0.01,

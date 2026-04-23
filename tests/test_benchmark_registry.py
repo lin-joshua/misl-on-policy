@@ -81,6 +81,16 @@ class BenchmarkRegistryTest(unittest.TestCase):
         self.assertTrue(config['turn_off_dones'])
         self.assertFalse(config['use_csf_skill_treatment'])
         self.assertFalse(config['ant_legacy_reward_override'])
+        self.assertEqual(config['aux_replay_mode'], 'none')
+        self.assertEqual(config['aux_replay_size'], 100000)
+        self.assertEqual(config['aux_replay_batch_size'], 256)
+        self.assertEqual(config['aux_replay_min_size'], 4096)
+        self.assertEqual(config['aux_replay_priority_alpha'], 0.5)
+        self.assertEqual(config['aux_replay_priority_epsilon'], 1.0)
+        self.assertEqual(config['aux_repr_updates_per_rollout'], 0)
+        self.assertEqual(config['aux_sf_updates_per_rollout'], 0)
+        self.assertEqual(config['warm_start_steps'], 0)
+        self.assertEqual(config['warm_start_policy'], 'random')
 
     def test_metra_paper_network_defaults(self):
         config = build_agent_config('metra', 'half_cheetah')

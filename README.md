@@ -213,6 +213,43 @@ For this sweep the runtime path is:
 3. Each run auto-loads `presets/state_normalizers/<env>.npz`, writes the resolved stats to `observation_normalizer.json`, then trains through `main_benchmark.py`.
 4. Re-run `main_benchmark.py --plot_only` on the saved benchmark directory after the array completes.
 
+## CSF-PPO Ablations
+
+`csf_ppo` keeps a single agent id. The replay and warm-start ablations are exposed through the existing `agent_config_overrides` plumbing used by the launcher/job materialization path.
+
+Example override bundles:
+
+```python
+replay_only = {
+    'aux_replay_mode': 'uniform',
+    'aux_replay_min_size': 4096,
+    'aux_repr_updates_per_rollout': 1,
+    'aux_sf_updates_per_rollout': 1,
+}
+
+replay_with_coverage_priority = {
+    **replay_only,
+    'aux_replay_mode': 'coverage_priority',
+    'aux_replay_priority_alpha': 0.5,
+    'aux_replay_priority_epsilon': 1.0,
+}
+
+replay_with_warm_start = {
+    **replay_only,
+    'warm_start_steps': 20_000,
+    'warm_start_policy': 'random',
+}
+
+replay_warm_start_large_aux_schedule = {
+    **replay_with_warm_start,
+    'aux_repr_updates_per_rollout': 4,
+    'aux_sf_updates_per_rollout': 4,
+    'aux_replay_batch_size': 512,
+}
+```
+
+With `aux_replay_mode='none'`, CSF-PPO keeps the original rollout-only joint `repr`/`sf`/PPO update path. With `aux_replay_mode='uniform'` or `'coverage_priority'`, PPO remains on-policy while `repr` and `sf` train exclusively from the auxiliary replay buffer.
+
 ## CLI
 
 Public flags:

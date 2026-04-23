@@ -16,6 +16,7 @@ from agents import agents as agent_classes
 from benchmark.registry import ENV_SPECS, build_agent_config, get_updates_per_env_step
 from benchmark.trajectory_plotting import save_skill_trajectory_plot
 from envs.online_env_utils import make_online_env
+from utils.aux_replay import AuxiliaryReplayBuffer, quantize_coverage_bin
 from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten_scalars
 from utils.log_utils import CompositeLogger, CsvLogger, WandbLogger
@@ -218,6 +219,24 @@ def _use_episode_skill_treatment_for_on_policy_latents(config) -> bool:
     return bool(config.get('use_csf_skill_treatment', False))
 
 
+def _use_csf_ppo_aux_replay(run_config: RunConfig, config) -> bool:
+    return run_config.agent_id == 'csf_ppo' and config.get('aux_replay_mode', 'none') != 'none'
+
+
+def _make_csf_ppo_aux_replay_example_transition(env_id: str, observation, action, latent_dim: int):
+    coverage_coords = np.zeros(2 if env_id == 'ant' else 1, dtype=np.float32)
+    return {
+        'observations': np.asarray(observation, dtype=np.float32),
+        'next_observations': np.asarray(observation, dtype=np.float32),
+        'actions': np.asarray(action, dtype=np.float32),
+        'critic_actions': np.asarray(action, dtype=np.float32),
+        'masks': np.array(1.0, dtype=np.float32),
+        'latents': np.zeros(latent_dim, dtype=np.float32),
+        'coverage_coords': coverage_coords,
+        'coverage_bin': quantize_coverage_bin(env_id, coverage_coords),
+    }
+
+
 def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed, agent_id=None, env_options=None):
     return partial(
         make_online_env,
@@ -387,6 +406,7 @@ def _run_on_policy_experiment(
     else:
         num_envs = int(config['num_envs'])
         rollout_steps = int(config['rollout_steps'])
+    use_aux_replay = use_latent_on_policy and _use_csf_ppo_aux_replay(run_config, config)
 
     reward_normalizer = None
     if config.get('normalize_rewards', True):
@@ -410,6 +430,28 @@ def _run_on_policy_experiment(
     raw_observations, _ = collection_env.reset(seed=[run_config.seed + worker_idx for worker_idx in range(num_envs)])
     observations = _normalize_observation(observation_normalizer, raw_observations, update=True)
     next_dones = np.zeros(num_envs, dtype=np.float32)
+    aux_replay_buffer = None
+    if use_aux_replay:
+        aux_example_transition = _make_csf_ppo_aux_replay_example_transition(
+            run_config.env_id,
+            observations[0],
+            np.zeros(action_space.shape[-1], dtype=np.float32),
+            int(config['latent_dim']),
+        )
+        aux_replay_buffer = AuxiliaryReplayBuffer.create(
+            aux_example_transition,
+            size=int(config['aux_replay_size']),
+            env_id=run_config.env_id,
+            mode=config['aux_replay_mode'],
+            priority_alpha=float(config['aux_replay_priority_alpha']),
+            priority_epsilon=float(config['aux_replay_priority_epsilon']),
+        )
+    warm_start_target_steps = min(run_config.train_steps, int(config.get('warm_start_steps', 0))) if use_aux_replay else 0
+    if warm_start_target_steps > 0 and config.get('warm_start_policy', 'random') != 'random':
+        raise ValueError(
+            f"Unsupported csf_ppo warm-start policy `{config.get('warm_start_policy')}`. "
+            "Only `random` is implemented."
+        )
 
     progress_bar = tqdm.tqdm(total=run_config.train_steps, smoothing=0.1, dynamic_ncols=True)
     expl_rng = jax.random.PRNGKey(run_config.seed)
@@ -417,7 +459,7 @@ def _run_on_policy_experiment(
     last_time = time.time()
     expl_metrics_acc = {}
     global_step = 0
-    completed_updates = 0
+    completed_ppo_updates = 0
     next_log_step = run_config.log_interval
     next_eval_step = run_config.eval_interval
     total_rollouts = max(1, int(np.ceil(run_config.train_steps / max(1, num_envs * rollout_steps))))
@@ -431,23 +473,42 @@ def _run_on_policy_experiment(
         for key, value in flatten_scalars(info).items():
             expl_metrics_acc.setdefault(f'exploration/{key}', []).append(value)
 
+    def sample_aux_batches(num_updates: int):
+        if aux_replay_buffer is None:
+            return []
+        if num_updates <= 0 or aux_replay_buffer.size < int(config['aux_replay_min_size']):
+            return []
+        return [aux_replay_buffer.sample(int(config['aux_replay_batch_size'])) for _ in range(num_updates)]
+
     try:
         while global_step < run_config.train_steps:
-            remaining_steps = run_config.train_steps - global_step
+            is_warm_start_phase = warm_start_target_steps > global_step
+            if is_warm_start_phase and warm_start_target_steps - global_step < num_envs:
+                warm_start_target_steps = global_step
+                is_warm_start_phase = False
+
+            phase_limit = warm_start_target_steps if is_warm_start_phase else run_config.train_steps
+            remaining_steps = phase_limit - global_step
             current_rollout_steps = min(rollout_steps, remaining_steps // num_envs)
             if current_rollout_steps <= 0:
                 break
+            run_ppo = not is_warm_start_phase
+            need_rollout_update_batch = (not use_aux_replay) or run_ppo
 
             obs_buffer = np.zeros((current_rollout_steps, num_envs, *observations.shape[1:]), dtype=np.float32)
             next_obs_buffer = np.zeros_like(obs_buffer)
             actions_buffer = np.zeros((current_rollout_steps, num_envs, action_space.shape[-1]), dtype=np.float32)
             critic_actions_buffer = np.zeros_like(actions_buffer) if use_latent_on_policy else None
-            log_probs_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
             dones_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
             rollout_dones_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
-            values_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
             masks_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
-            intrinsic_rewards_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+            log_probs_buffer = None
+            values_buffer = None
+            intrinsic_rewards_buffer = None
+            if need_rollout_update_batch:
+                log_probs_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+                values_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
+                intrinsic_rewards_buffer = np.zeros((current_rollout_steps, num_envs), dtype=np.float32)
             if use_latent_on_policy:
                 if not use_episode_skill_treatment:
                     expl_rng, latent_rng = jax.random.split(expl_rng)
@@ -459,20 +520,28 @@ def _run_on_policy_experiment(
                 dones_buffer[rollout_step] = next_dones
 
                 _set_reset_noise_step(collection_env, global_step + num_envs)
-                expl_rng, action_rng = jax.random.split(expl_rng)
-                if use_latent_on_policy:
-                    latents_buffer[rollout_step] = latents
-                    actions, log_probs, values = agent.sample_actions_and_values(observations, latents, seed=action_rng)
+                if is_warm_start_phase:
+                    raw_actions = np.asarray(collection_env.action_space.sample(), dtype=np.float32)
+                    log_probs = None
+                    values = None
                 else:
-                    actions, log_probs, values = agent.sample_actions_and_values(observations, seed=action_rng)
-                raw_actions = np.asarray(actions, dtype=np.float32)
+                    expl_rng, action_rng = jax.random.split(expl_rng)
+                    if use_latent_on_policy:
+                        latents_buffer[rollout_step] = latents
+                        actions, log_probs, values = agent.sample_actions_and_values(observations, latents, seed=action_rng)
+                    else:
+                        actions, log_probs, values = agent.sample_actions_and_values(observations, seed=action_rng)
+                    raw_actions = np.asarray(actions, dtype=np.float32)
+                if use_latent_on_policy and is_warm_start_phase:
+                    latents_buffer[rollout_step] = latents
                 env_actions = np.clip(raw_actions, action_space.low, action_space.high)
 
                 actions_buffer[rollout_step] = raw_actions
                 if critic_actions_buffer is not None:
                     critic_actions_buffer[rollout_step] = env_actions
-                log_probs_buffer[rollout_step] = np.asarray(log_probs, dtype=np.float32)
-                values_buffer[rollout_step] = np.asarray(values, dtype=np.float32)
+                if need_rollout_update_batch:
+                    log_probs_buffer[rollout_step] = np.asarray(log_probs, dtype=np.float32)
+                    values_buffer[rollout_step] = np.asarray(values, dtype=np.float32)
 
                 next_raw_observations, rewards, terminated, truncated, infos = collection_env.step(env_actions)
                 next_dones = np.logical_or(terminated, truncated).astype(np.float32)
@@ -499,6 +568,30 @@ def _run_on_policy_experiment(
                     if reward_normalizer is not None:
                         rewards = reward_normalizer.normalize(rewards, next_dones)
                     intrinsic_rewards_buffer[rollout_step] = rewards
+
+                if use_aux_replay:
+                    for worker_idx in range(num_envs):
+                        coverage_coords = _get_vector_info_value(infos, 'coverage_coords', worker_idx)
+                        if coverage_coords is None:
+                            final_info = _get_vector_info_value(infos, 'final_info', worker_idx)
+                            if isinstance(final_info, dict):
+                                coverage_coords = final_info.get('coverage_coords')
+                        if coverage_coords is None:
+                            raise ValueError(
+                                f'Missing `coverage_coords` during csf_ppo replay collection for `{run_config.env_id}`.'
+                            )
+                        aux_replay_buffer.add_transition(
+                            {
+                                'observations': obs_buffer[rollout_step, worker_idx],
+                                'next_observations': next_obs_buffer[rollout_step, worker_idx],
+                                'actions': actions_buffer[rollout_step, worker_idx],
+                                'critic_actions': critic_actions_buffer[rollout_step, worker_idx],
+                                'masks': np.asarray(masks_buffer[rollout_step, worker_idx], dtype=np.float32),
+                                'latents': latents_buffer[rollout_step, worker_idx],
+                                'coverage_coords': np.asarray(coverage_coords, dtype=np.float32),
+                                'coverage_bin': quantize_coverage_bin(run_config.env_id, coverage_coords),
+                            }
+                        )
 
                 for worker_idx in range(num_envs):
                     if not next_dones[worker_idx]:
@@ -531,7 +624,8 @@ def _run_on_policy_experiment(
                 global_step += num_envs
                 progress_bar.update(num_envs)
 
-            if use_latent_on_policy:
+            batch = None
+            if use_latent_on_policy and need_rollout_update_batch:
                 intrinsic_rewards = np.asarray(
                     agent.compute_intrinsic_rewards(
                         obs_buffer.reshape((-1, *obs_buffer.shape[2:])),
@@ -551,66 +645,86 @@ def _run_on_policy_experiment(
                     intrinsic_rewards_buffer = normalized_rewards
                 expl_rng, value_rng = jax.random.split(expl_rng)
                 next_values = np.asarray(agent.get_values(observations, latents, seed=value_rng), dtype=np.float32)
-            else:
+            elif not use_latent_on_policy:
                 next_values = np.asarray(agent.get_values(observations), dtype=np.float32)
 
-            advantages = np.zeros_like(intrinsic_rewards_buffer, dtype=np.float32)
-            last_gae_lam = np.zeros(num_envs, dtype=np.float32)
-            for rollout_step in reversed(range(current_rollout_steps)):
-                if rollout_step == current_rollout_steps - 1:
-                    next_non_terminal = 1.0 - next_dones
-                    next_value = next_values
-                else:
-                    next_non_terminal = 1.0 - dones_buffer[rollout_step + 1]
-                    next_value = values_buffer[rollout_step + 1]
+            if need_rollout_update_batch:
+                advantages = np.zeros_like(intrinsic_rewards_buffer, dtype=np.float32)
+                last_gae_lam = np.zeros(num_envs, dtype=np.float32)
+                for rollout_step in reversed(range(current_rollout_steps)):
+                    if rollout_step == current_rollout_steps - 1:
+                        next_non_terminal = 1.0 - next_dones
+                        next_value = next_values
+                    else:
+                        next_non_terminal = 1.0 - dones_buffer[rollout_step + 1]
+                        next_value = values_buffer[rollout_step + 1]
 
-                delta = (
-                    intrinsic_rewards_buffer[rollout_step]
-                    + float(config['discount']) * next_value * next_non_terminal
-                    - values_buffer[rollout_step]
-                )
-                last_gae_lam = (
-                    delta
-                    + float(config['discount'])
-                    * float(config['gae_lambda'])
-                    * next_non_terminal
-                    * last_gae_lam
-                )
-                advantages[rollout_step] = last_gae_lam
+                    delta = (
+                        intrinsic_rewards_buffer[rollout_step]
+                        + float(config['discount']) * next_value * next_non_terminal
+                        - values_buffer[rollout_step]
+                    )
+                    last_gae_lam = (
+                        delta
+                        + float(config['discount'])
+                        * float(config['gae_lambda'])
+                        * next_non_terminal
+                        * last_gae_lam
+                    )
+                    advantages[rollout_step] = last_gae_lam
 
-            returns = advantages + values_buffer
-            batch = {
-                'observations': obs_buffer.reshape((-1, *obs_buffer.shape[2:])),
-                'next_observations': next_obs_buffer.reshape((-1, *next_obs_buffer.shape[2:]))
-                if use_latent_on_policy
-                else obs_buffer.reshape((-1, *obs_buffer.shape[2:])),
-                'actions': actions_buffer.reshape((-1, actions_buffer.shape[-1])),
-                'log_probs': log_probs_buffer.reshape(-1),
-                'advantages': advantages.reshape(-1),
-                'returns': returns.reshape(-1),
-                'values': values_buffer.reshape(-1),
-                'intrinsic_rewards': intrinsic_rewards_buffer.reshape(-1),
-                'masks': masks_buffer.reshape(-1),
-            }
-            if use_latent_on_policy:
-                batch['latents'] = latents_buffer.reshape((-1, latents_buffer.shape[-1]))
-                batch['critic_actions'] = critic_actions_buffer.reshape((-1, critic_actions_buffer.shape[-1]))
-            agent, update_info = agent.update(batch)
-            completed_updates += 1
+                returns = advantages + values_buffer
+                batch = {
+                    'observations': obs_buffer.reshape((-1, *obs_buffer.shape[2:])),
+                    'next_observations': next_obs_buffer.reshape((-1, *next_obs_buffer.shape[2:]))
+                    if use_latent_on_policy
+                    else obs_buffer.reshape((-1, *obs_buffer.shape[2:])),
+                    'actions': actions_buffer.reshape((-1, actions_buffer.shape[-1])),
+                    'log_probs': log_probs_buffer.reshape(-1),
+                    'advantages': advantages.reshape(-1),
+                    'returns': returns.reshape(-1),
+                    'values': values_buffer.reshape(-1),
+                    'intrinsic_rewards': intrinsic_rewards_buffer.reshape(-1),
+                    'masks': masks_buffer.reshape(-1),
+                }
+                if use_latent_on_policy:
+                    batch['latents'] = latents_buffer.reshape((-1, latents_buffer.shape[-1]))
+                    batch['critic_actions'] = critic_actions_buffer.reshape((-1, critic_actions_buffer.shape[-1]))
+
+            if use_aux_replay:
+                repr_batches = sample_aux_batches(int(config.get('aux_repr_updates_per_rollout', 0)))
+                sf_batches = sample_aux_batches(int(config.get('aux_sf_updates_per_rollout', 0)))
+                agent, update_info = agent.update(
+                    batch if run_ppo else None,
+                    repr_batches=repr_batches,
+                    sf_batches=sf_batches,
+                    run_ppo=run_ppo,
+                    replay_size=aux_replay_buffer.size,
+                    replay_unique_bin_count=aux_replay_buffer.unique_bin_count,
+                    warm_start_steps_completed=min(global_step, warm_start_target_steps),
+                )
+                if run_ppo:
+                    completed_ppo_updates += 1
+            else:
+                agent, update_info = agent.update(batch)
+                completed_ppo_updates += 1
 
             if global_step >= next_log_step:
                 learning_rate = float(config['lr'])
                 if config.get('anneal_lr', True):
                     if use_latent_on_policy:
-                        total_updates = max(int(config.get('total_minibatch_updates', 0)), 1)
-                        completed_gradient_updates = (
-                            completed_updates
-                            * int(config['update_epochs'])
-                            * int(config['num_minibatches'])
-                        )
-                        frac = 1.0 - ((completed_gradient_updates - 1) / total_updates)
+                        if completed_ppo_updates > 0:
+                            total_updates = max(int(config.get('total_minibatch_updates', 0)), 1)
+                            completed_gradient_updates = (
+                                completed_ppo_updates
+                                * int(config['update_epochs'])
+                                * int(config['num_minibatches'])
+                            )
+                            frac = 1.0 - ((completed_gradient_updates - 1) / total_updates)
+                        else:
+                            frac = 1.0
                     else:
-                        frac = 1.0 - ((completed_updates - 1) / max(total_rollouts, 1))
+                        frac = 1.0 - ((completed_ppo_updates - 1) / max(total_rollouts, 1))
                     learning_rate = max(0.0, learning_rate * frac)
 
                 train_metrics = {f'training/{key}': float(np.asarray(value)) for key, value in update_info.items()}
@@ -709,7 +823,14 @@ def run_single_experiment(run_config: RunConfig):
         config = dict(config)
         if agent_class.uses_latents:
             config['num_skill_rollouts'] = _resolve_on_policy_num_envs(config['num_skill_rollouts'], run_config.train_steps)
-            config['total_minibatch_updates'] = _estimate_total_latent_on_policy_updates(run_config.train_steps, config)
+            latent_train_steps = run_config.train_steps
+            if _use_csf_ppo_aux_replay(run_config, config):
+                latent_train_steps = max(0, latent_train_steps - int(config.get('warm_start_steps', 0)))
+            config['total_minibatch_updates'] = (
+                _estimate_total_latent_on_policy_updates(latent_train_steps, config)
+                if latent_train_steps > 0
+                else 0
+            )
         else:
             config['num_envs'] = _resolve_on_policy_num_envs(config['num_envs'], run_config.train_steps)
             config['total_minibatch_updates'] = _estimate_total_minibatch_updates(run_config.train_steps, config)

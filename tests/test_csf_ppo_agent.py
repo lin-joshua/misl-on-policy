@@ -21,6 +21,22 @@ class CSFPPOAgentTest(unittest.TestCase):
         agent = CSFPPOAgent.create(0, example_batch, config)
         return agent
 
+    def _make_replay_batch(self, batch_size=64):
+        observations = np.zeros((batch_size, 3), dtype=np.float32)
+        next_observations = np.ones((batch_size, 3), dtype=np.float32)
+        latents = np.tile(np.array([[1.0, 0.0]], dtype=np.float32), (batch_size, 1))
+        actions = np.full((batch_size, 2), 0.1, dtype=np.float32)
+        return {
+            'observations': observations,
+            'next_observations': next_observations,
+            'actions': actions,
+            'critic_actions': np.clip(actions, -1.0, 1.0),
+            'latents': latents,
+            'masks': np.ones(batch_size, dtype=np.float32),
+            'coverage_coords': np.zeros((batch_size, 2), dtype=np.float32),
+            'coverage_bin': np.zeros((batch_size, 2), dtype=np.int32),
+        }
+
     def test_sample_actions_and_values_returns_scalar_values(self):
         agent = self._make_agent()
         observations = np.zeros((5, 3), dtype=np.float32)
@@ -144,6 +160,91 @@ class CSFPPOAgentTest(unittest.TestCase):
 
         self.assertAlmostEqual(float(info['entropy_coef']), 0.123, places=6)
         self.assertNotIn('alpha/alpha', info)
+
+    def test_replay_backed_aux_updates_work_without_ppo(self):
+        config = get_config()
+        config['encoder'] = None
+        config['latent_dim'] = 2
+        config['aux_replay_mode'] = 'uniform'
+        example_batch = {
+            'observations': np.zeros((4, 3), dtype=np.float32),
+            'actions': np.zeros((4, 2), dtype=np.float32),
+            'next_observations': np.zeros((4, 3), dtype=np.float32),
+            'latents': np.zeros((4, 2), dtype=np.float32),
+        }
+        agent = CSFPPOAgent.create(0, example_batch, config)
+        replay_batch = self._make_replay_batch()
+
+        agent, info = agent.update(
+            None,
+            repr_batches=[replay_batch],
+            sf_batches=[replay_batch],
+            run_ppo=False,
+            replay_size=128,
+            replay_unique_bin_count=7,
+            warm_start_steps_completed=32,
+        )
+
+        self.assertEqual(float(info['aux/repr_updates_run']), 1.0)
+        self.assertEqual(float(info['aux/sf_updates_run']), 1.0)
+        self.assertEqual(float(info['replay/size']), 128.0)
+        self.assertEqual(float(info['replay/unique_bin_count']), 7.0)
+        self.assertEqual(float(info['warm_start/steps_completed']), 32.0)
+        self.assertEqual(float(info['policy_loss']), 0.0)
+        self.assertEqual(float(info['value_loss']), 0.0)
+        self.assertTrue(np.isfinite(float(info['repr/repr_loss'])))
+        self.assertTrue(np.isfinite(float(info['sf/critic_loss'])))
+        self.assertGreater(float(info['repr/update_norm']), 0.0)
+        self.assertTrue(np.isfinite(float(info['sf/q_mean'])))
+
+    def test_replay_enabled_update_does_not_need_rollout_repr_inputs(self):
+        config = get_config()
+        config['encoder'] = None
+        config['latent_dim'] = 2
+        config['total_minibatch_updates'] = 10
+        config['aux_replay_mode'] = 'uniform'
+        example_batch = {
+            'observations': np.zeros((4, 3), dtype=np.float32),
+            'actions': np.zeros((4, 2), dtype=np.float32),
+            'next_observations': np.zeros((4, 3), dtype=np.float32),
+            'latents': np.zeros((4, 2), dtype=np.float32),
+        }
+        agent = CSFPPOAgent.create(0, example_batch, config)
+
+        batch_size = 64
+        observations = np.zeros((batch_size, 3), dtype=np.float32)
+        latents = np.tile(np.array([[0.0, 1.0]], dtype=np.float32), (batch_size, 1))
+        actions, log_probs, values = agent.sample_actions_and_values(
+            observations,
+            latents,
+            seed=jax.random.PRNGKey(5),
+        )
+        rollout_batch = {
+            'observations': observations,
+            'actions': np.asarray(actions, dtype=np.float32),
+            'log_probs': np.asarray(log_probs, dtype=np.float32),
+            'advantages': np.linspace(-1.0, 1.0, batch_size, dtype=np.float32),
+            'returns': np.linspace(-0.5, 0.5, batch_size, dtype=np.float32),
+            'values': np.asarray(values, dtype=np.float32),
+            'latents': latents,
+            'intrinsic_rewards': np.zeros(batch_size, dtype=np.float32),
+        }
+
+        _, info = agent.update(
+            rollout_batch,
+            repr_batches=[self._make_replay_batch(batch_size)],
+            sf_batches=[self._make_replay_batch(batch_size)],
+            run_ppo=True,
+            replay_size=256,
+            replay_unique_bin_count=11,
+        )
+
+        self.assertTrue(np.isfinite(float(info['policy_loss'])))
+        self.assertTrue(np.isfinite(float(info['value_loss'])))
+        self.assertTrue(np.isfinite(float(info['repr/repr_loss'])))
+        self.assertTrue(np.isfinite(float(info['sf/critic_loss'])))
+        self.assertEqual(float(info['aux/repr_updates_run']), 1.0)
+        self.assertEqual(float(info['aux/sf_updates_run']), 1.0)
 
 
 if __name__ == '__main__':
