@@ -89,6 +89,12 @@ class MainBenchmarkCliValidationTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             parse_args(['--launcher=slurm'])
 
+    def test_agent_config_overrides_must_be_json_object(self):
+        with self.assertRaises(SystemExit):
+            parse_args(['--agent_config_overrides=not-json'])
+        with self.assertRaises(SystemExit):
+            parse_args(['--agent_config_overrides=["replay_sampling"]'])
+
     def test_plot_only_requires_existing_manifest(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             benchmark_dir = Path(tmpdir) / 'benchmark'

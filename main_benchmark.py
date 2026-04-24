@@ -39,6 +39,11 @@ def build_parser():
     parser.add_argument('--wandb_group', default=None)
     parser.add_argument('--wandb_tags', default=None)
     parser.add_argument('--wandb_mode', choices=('online', 'offline'), default='online')
+    parser.add_argument(
+        '--agent_config_overrides',
+        default=None,
+        help='JSON object of per-run agent config overrides.',
+    )
 
     parser.add_argument('--_mode', choices=('orchestrate', 'single_run'), default='orchestrate')
     parser.add_argument('--_run_config_path', default=None)
@@ -77,6 +82,20 @@ def _validate_args(parser: argparse.ArgumentParser, args):
         if missing:
             parser.error(f'Missing required SLURM options: {", ".join(missing)}.')
 
+    if args.agent_config_overrides is not None:
+        try:
+            overrides = json.loads(args.agent_config_overrides)
+        except json.JSONDecodeError as exc:
+            parser.error(f'--agent_config_overrides must be valid JSON: {exc}')
+        if not isinstance(overrides, dict):
+            parser.error('--agent_config_overrides must be a JSON object.')
+
+
+def _parse_agent_config_overrides(raw_overrides):
+    if raw_overrides is None:
+        return None
+    return json.loads(raw_overrides)
+
 
 def _default_benchmark_dir():
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -103,6 +122,7 @@ def _orchestrate(args):
     env_ids = resolve_envs(args.suite, args.envs)
     agent_ids = resolve_agents(args.agents)
     seeds = parse_seed_list(args.seeds)
+    agent_config_overrides = _parse_agent_config_overrides(args.agent_config_overrides)
 
     manifest = {
         'created_at': datetime.now().isoformat(),
@@ -123,6 +143,7 @@ def _orchestrate(args):
             'tags': [] if args.wandb_tags is None else [tag.strip() for tag in args.wandb_tags.split(',') if tag.strip()],
             'mode': args.wandb_mode,
         },
+        'agent_config_overrides': agent_config_overrides,
     }
     launchers.write_manifest(benchmark_dir, manifest)
     jobs = launchers.materialize_jobs(
@@ -142,6 +163,7 @@ def _orchestrate(args):
         wandb_tags=tuple(
             tag.strip() for tag in ([] if args.wandb_tags is None else args.wandb_tags.split(',')) if tag.strip()
         ),
+        agent_config_overrides=agent_config_overrides,
     )
 
     pending_jobs = jobs

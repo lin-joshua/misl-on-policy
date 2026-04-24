@@ -138,17 +138,128 @@ class ReplayBuffer(Dataset):
         self.max_size = get_size(self._dict)
         self.size = 0
         self.pointer = 0
+        self.coverage_sampling_enabled = False
+        self.coverage_sampling_uniform_mix = 0.0
+        self.coverage_sampling_profile = None
+        self._coverage_bucket_indices = {}
+        self._coverage_bucket_positions = {}
+        self._coverage_buckets = []
+        self._coverage_index_to_bucket = [None] * self.max_size
+        self._coverage_index_positions = np.full(self.max_size, -1, dtype=np.int64)
 
-    def add_transition(self, transition):
+    def configure_coverage_sampling(self, *, env_id: str, uniform_mix: float = 0.1):
+        """Enable online coverage-balanced replay sampling."""
+        self.coverage_sampling_enabled = True
+        self.coverage_sampling_uniform_mix = float(np.clip(uniform_mix, 0.0, 1.0))
+        self.coverage_sampling_profile = _coverage_profile(env_id)
+        return self
+
+    def add_transition(self, transition, metadata=None):
         """Add a transition to the replay buffer."""
+        index = self.pointer
+        if self.coverage_sampling_enabled:
+            self._remove_coverage_index(index)
 
         def set_idx(buffer, new_element):
-            buffer[self.pointer] = new_element
+            buffer[index] = new_element
 
         jax.tree_util.tree_map(set_idx, self._dict, transition)
         self.pointer = (self.pointer + 1) % self.max_size
-        self.size = max(self.pointer, self.size)
+        self.size = min(self.size + 1, self.max_size)
+        if self.coverage_sampling_enabled:
+            self._add_coverage_index(index, metadata)
             
     def clear(self):
         """Clear the replay buffer."""
         self.size = self.pointer = 0
+        self._coverage_bucket_indices.clear()
+        self._coverage_bucket_positions.clear()
+        self._coverage_buckets.clear()
+        self._coverage_index_to_bucket = [None] * self.max_size
+        self._coverage_index_positions.fill(-1)
+
+    def get_random_idxs(self, num_idxs):
+        """Return `num_idxs` random indices."""
+        if not self.coverage_sampling_enabled or len(self._coverage_buckets) == 0:
+            return super().get_random_idxs(num_idxs)
+
+        idxs = np.empty(num_idxs, dtype=np.int64)
+        uniform_mask = np.random.rand(num_idxs) < self.coverage_sampling_uniform_mix
+        if uniform_mask.any():
+            idxs[uniform_mask] = super().get_random_idxs(int(uniform_mask.sum()))
+
+        balanced_positions = np.flatnonzero(~uniform_mask)
+        for position in balanced_positions:
+            bucket = self._coverage_buckets[np.random.randint(len(self._coverage_buckets))]
+            bucket_indices = self._coverage_bucket_indices[bucket]
+            idxs[position] = bucket_indices[np.random.randint(len(bucket_indices))]
+        return idxs
+
+    def _add_coverage_index(self, index, metadata):
+        if metadata is None:
+            return
+        coords = metadata.get('coverage_coords') if isinstance(metadata, dict) else None
+        if coords is None:
+            coords = metadata.get('next_coordinates') if isinstance(metadata, dict) else None
+        if coords is None:
+            return
+
+        bucket = _quantize_coverage_coords(coords, self.coverage_sampling_profile)
+        if bucket not in self._coverage_bucket_indices:
+            self._coverage_bucket_indices[bucket] = []
+            self._coverage_bucket_positions[bucket] = len(self._coverage_buckets)
+            self._coverage_buckets.append(bucket)
+
+        bucket_indices = self._coverage_bucket_indices[bucket]
+        self._coverage_index_to_bucket[index] = bucket
+        self._coverage_index_positions[index] = len(bucket_indices)
+        bucket_indices.append(index)
+
+    def _remove_coverage_index(self, index):
+        bucket = self._coverage_index_to_bucket[index]
+        if bucket is None:
+            return
+
+        bucket_indices = self._coverage_bucket_indices[bucket]
+        position = int(self._coverage_index_positions[index])
+        last_index = bucket_indices[-1]
+        bucket_indices[position] = last_index
+        self._coverage_index_positions[last_index] = position
+        bucket_indices.pop()
+        self._coverage_index_to_bucket[index] = None
+        self._coverage_index_positions[index] = -1
+
+        if len(bucket_indices) == 0:
+            del self._coverage_bucket_indices[bucket]
+            bucket_position = self._coverage_bucket_positions.pop(bucket)
+            last_position = len(self._coverage_buckets) - 1
+            last_bucket = self._coverage_buckets[-1]
+            if bucket_position != last_position:
+                self._coverage_buckets[bucket_position] = last_bucket
+                self._coverage_bucket_positions[last_bucket] = bucket_position
+            self._coverage_buckets.pop()
+
+
+def _coverage_profile(env_id: str) -> str:
+    if env_id in {'ant', 'quadruped', 'humanoid'}:
+        return 'xy_floor'
+    if env_id == 'half_cheetah':
+        return 'x_floor'
+    if env_id == 'kitchen':
+        return 'task_coverage'
+    if env_id == 'robobin':
+        return 'state_round_2'
+    raise ValueError(f'Unsupported coverage-balanced replay environment `{env_id}`.')
+
+
+def _quantize_coverage_coords(coords, profile: str):
+    coords = np.asarray(coords, dtype=np.float32).reshape(-1)
+    if profile == 'xy_floor':
+        return tuple(np.floor(coords[:2]).astype(np.int64).tolist())
+    if profile == 'x_floor':
+        return tuple(np.floor(coords[:1]).astype(np.int64).tolist())
+    if profile == 'state_round_2':
+        return tuple(np.round(coords[:9], decimals=2).astype(np.float32).tolist())
+    if profile == 'task_coverage':
+        return tuple(np.round(coords[:2], decimals=2).astype(np.float32).tolist())
+    raise ValueError(f'Unsupported coverage sampling profile `{profile}`.')

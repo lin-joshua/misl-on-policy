@@ -1,13 +1,12 @@
 #!/bin/bash
 # One array task per (env, agent, seed) run lets SLURM schedule and retry the
 # jobs independently while keeping each run on a single GPU.
-#SBATCH --job-name=csf-ppo-v1
+#SBATCH --job-name=csf-bins
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
-#SBATCH --constraint=gpu80
-#SBATCH --time=4:00:00
+#SBATCH --time=01:00:00
 #SBATCH --output=results/slurm_logs/test_%A_%a.out
 #SBATCH --error=results/slurm_logs/test_%A_%a.err
 #SBATCH --mail-type=BEGIN,END,FAIL
@@ -20,9 +19,9 @@ SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SO
 
 case "${USER_NETID}" in
   jl5824)
-    SUBMIT_ACCOUNT="eladgroup"
-    SUBMIT_PARTITION="pli"
-    SUBMIT_QOS="pli-test"
+    SUBMIT_ACCOUNT="ehazan"
+    SUBMIT_PARTITION="ailab"
+    SUBMIT_QOS="gpu-test"
     MAIL_NETID="jl5824"
     REPO_DIR="/scratch/gpfs/EHAZAN/jl5824/misl-in-jax"
     ;;

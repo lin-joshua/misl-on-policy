@@ -218,6 +218,21 @@ def _use_episode_skill_treatment_for_on_policy_latents(config) -> bool:
     return bool(config.get('use_csf_skill_treatment', False))
 
 
+def _use_coverage_balanced_replay(agent_id: str, config) -> bool:
+    return agent_id == 'csf' and config.get('replay_sampling', 'uniform') == 'coverage_balanced'
+
+
+def _coverage_metadata_from_info(info):
+    if not isinstance(info, dict):
+        return None
+    coords = info.get('coverage_coords')
+    if coords is None:
+        coords = info.get('next_coordinates')
+    if coords is None:
+        return None
+    return {'coverage_coords': np.asarray(coords, dtype=np.float32)}
+
+
 def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed, agent_id=None, env_options=None):
     return partial(
         make_online_env,
@@ -731,6 +746,11 @@ def run_single_experiment(run_config: RunConfig):
     if not getattr(agent_class, 'is_on_policy', False):
         replay_buffer = ReplayBuffer.create(example_transition, size=env_spec.buffer_size)
         replay_buffer.return_next_actions = agent_class.needs_next_actions
+        if _use_coverage_balanced_replay(run_config.agent_id, config):
+            replay_buffer.configure_coverage_sampling(
+                env_id=run_config.env_id,
+                uniform_mix=config.get('coverage_sampling_uniform_mix', 0.1),
+            )
 
     example_batch = jax.tree_util.tree_map(lambda value: np.asarray(value)[None], example_transition)
     agent = agent_class.create(run_config.seed, example_batch, config)
@@ -815,6 +835,7 @@ def run_single_experiment(run_config: RunConfig):
     expl_metrics_acc = {}
     update_info = None
     update_budget = 0.0
+    use_coverage_balanced_replay = _use_coverage_balanced_replay(run_config.agent_id, config)
 
     def sample_episode_latents(batch_size):
         nonlocal expl_rng
@@ -835,6 +856,12 @@ def run_single_experiment(run_config: RunConfig):
     def add_exploration_metrics(info):
         for key, value in flatten_scalars(info).items():
             expl_metrics_acc.setdefault(f'exploration/{key}', []).append(value)
+
+    def add_replay_transition(transition, info):
+        if use_coverage_balanced_replay:
+            replay_buffer.add_transition(transition, metadata=_coverage_metadata_from_info(info))
+        else:
+            replay_buffer.add_transition(transition)
 
     def maybe_update_log_eval(step):
         nonlocal agent, update_info, last_time, update_budget
@@ -955,7 +982,7 @@ def run_single_experiment(run_config: RunConfig):
                 )
                 if agent.uses_latents:
                     transition['latents'] = np.asarray(latents[worker_idx])
-                replay_buffer.add_transition(transition)
+                add_replay_transition(transition, _unbatch_vector_info(infos, worker_idx))
 
                 if dones[worker_idx]:
                     final_info = _get_vector_info_value(infos, 'final_info', worker_idx)
@@ -989,7 +1016,7 @@ def run_single_experiment(run_config: RunConfig):
             )
             if agent.uses_latents:
                 transition['latents'] = np.asarray(active_latents[0])
-            replay_buffer.add_transition(transition)
+            add_replay_transition(transition, info)
 
             if terminated or truncated:
                 add_exploration_metrics(info)

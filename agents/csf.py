@@ -379,6 +379,8 @@ def get_config():
             normalize_q_loss=False,
             turn_off_dones=True,
             random_action_warmup=False,
+            replay_sampling='uniform',
+            coverage_sampling_uniform_mix=0.1,
             encoder=ml_collections.config_dict.placeholder(str),
             repr_activation='relu',
             sf_activation='relu',
