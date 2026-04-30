@@ -56,6 +56,14 @@ class BenchmarkRegistryTest(unittest.TestCase):
         self.assertEqual(config['repr_activation'], 'relu')
         self.assertEqual(config['sf_activation'], 'relu')
         self.assertEqual(config['actor_activation'], 'tanh')
+        self.assertEqual(config['replay_sampler'], 'uniform')
+        self.assertEqual(config['frontier_fraction'], 0.5)
+        self.assertEqual(config['frontier_k'], 10)
+        self.assertEqual(config['frontier_alpha'], 1.0)
+        self.assertEqual(config['frontier_tau'], 50_000.0)
+        self.assertEqual(config['frontier_cache_size'], 50_000)
+        self.assertEqual(config['frontier_min_size_before_sampling'], 1_000)
+        self.assertEqual(config['frontier_feature_source'], 'next_coordinates')
 
     def test_csf_ppo_defaults(self):
         config = build_agent_config('csf_ppo', 'ant')

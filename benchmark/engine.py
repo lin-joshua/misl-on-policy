@@ -140,6 +140,33 @@ def _get_vector_info_value(infos, key, worker_idx):
     return value[worker_idx]
 
 
+def _flatten_sampling_features(value):
+    if value is None:
+        return None
+    try:
+        features = np.asarray(value, dtype=np.float32).reshape(-1)
+    except (TypeError, ValueError):
+        return None
+    if features.size == 0 or not np.all(np.isfinite(features)):
+        return None
+    return features
+
+
+def _extract_sampling_features(info, feature_source):
+    if not isinstance(info, dict):
+        return None
+    return _flatten_sampling_features(info.get(feature_source))
+
+
+def _extract_vector_sampling_features(infos, worker_idx, feature_source):
+    value = _get_vector_info_value(infos, feature_source, worker_idx)
+    if value is None:
+        final_info = _get_vector_info_value(infos, 'final_info', worker_idx)
+        if isinstance(final_info, dict):
+            value = final_info.get(feature_source)
+    return _flatten_sampling_features(value)
+
+
 def _maybe_load_observation_normalizer(env_id, env, run_dir: Path):
     if not should_normalize_observations(env.observation_space.shape):
         return None
@@ -297,6 +324,27 @@ def _resolve_env_options(config):
     if 'reset_position_noise_target_step' in config:
         options['reset_position_noise_target_step'] = float(config['reset_position_noise_target_step'])
     return options or None
+
+
+def _configure_replay_buffer_sampler(replay_buffer, run_config: RunConfig, config):
+    if not hasattr(replay_buffer, 'configure_frontier_sampler'):
+        return
+
+    replay_sampler = 'uniform'
+    if run_config.agent_id == 'csf':
+        replay_sampler = str(config.get('replay_sampler', 'uniform'))
+
+    replay_buffer.configure_frontier_sampler(
+        replay_sampler=replay_sampler,
+        frontier_fraction=config.get('frontier_fraction', 0.5),
+        frontier_k=config.get('frontier_k', 10),
+        frontier_alpha=config.get('frontier_alpha', 1.0),
+        frontier_tau=config.get('frontier_tau', 50_000.0),
+        frontier_cache_size=config.get('frontier_cache_size', 50_000),
+        frontier_min_size_before_sampling=config.get('frontier_min_size_before_sampling', 1_000),
+        frontier_feature_source=config.get('frontier_feature_source', 'next_coordinates'),
+        env_id=run_config.env_id,
+    )
 
 
 def _set_reset_noise_step(env, step: int | float):
@@ -731,6 +779,7 @@ def run_single_experiment(run_config: RunConfig):
     if not getattr(agent_class, 'is_on_policy', False):
         replay_buffer = ReplayBuffer.create(example_transition, size=env_spec.buffer_size)
         replay_buffer.return_next_actions = agent_class.needs_next_actions
+        _configure_replay_buffer_sampler(replay_buffer, run_config, config)
 
     example_batch = jax.tree_util.tree_map(lambda value: np.asarray(value)[None], example_transition)
     agent = agent_class.create(run_config.seed, example_batch, config)
@@ -813,8 +862,10 @@ def run_single_experiment(run_config: RunConfig):
     last_time = time.time()
     expl_rng = jax.random.PRNGKey(run_config.seed)
     expl_metrics_acc = {}
+    replay_metrics_acc = {}
     update_info = None
     update_budget = 0.0
+    sampling_feature_source = str(config.get('frontier_feature_source', 'next_coordinates'))
 
     def sample_episode_latents(batch_size):
         nonlocal expl_rng
@@ -854,6 +905,11 @@ def run_single_experiment(run_config: RunConfig):
 
         for _ in range(num_updates):
             batch = replay_buffer.sample(config['batch_size'])
+            if hasattr(replay_buffer, 'get_last_sample_diagnostics'):
+                sample_diagnostics = replay_buffer.get_last_sample_diagnostics()
+                if sample_diagnostics is not None:
+                    for key, value in sample_diagnostics.items():
+                        replay_metrics_acc.setdefault(f'training/{key}', []).append(float(np.asarray(value)))
             agent, update_info = agent.update(batch)
 
         if step % run_config.log_interval == 0 and update_info is not None:
@@ -861,7 +917,9 @@ def run_single_experiment(run_config: RunConfig):
             train_metrics['time/epoch_time'] = (time.time() - last_time) / run_config.log_interval
             train_metrics['time/total_time'] = time.time() - first_time
             train_metrics.update(_mean_dict(expl_metrics_acc))
+            train_metrics.update(_mean_dict(replay_metrics_acc))
             expl_metrics_acc.clear()
+            replay_metrics_acc.clear()
             train_logger.log(train_metrics, step=step)
             last_time = time.time()
 
@@ -955,6 +1013,9 @@ def run_single_experiment(run_config: RunConfig):
                 )
                 if agent.uses_latents:
                     transition['latents'] = np.asarray(latents[worker_idx])
+                sampling_features = _extract_vector_sampling_features(infos, worker_idx, sampling_feature_source)
+                if sampling_features is not None:
+                    transition['sampling_features'] = sampling_features
                 replay_buffer.add_transition(transition)
 
                 if dones[worker_idx]:
@@ -989,6 +1050,9 @@ def run_single_experiment(run_config: RunConfig):
             )
             if agent.uses_latents:
                 transition['latents'] = np.asarray(active_latents[0])
+            sampling_features = _extract_sampling_features(info, sampling_feature_source)
+            if sampling_features is not None:
+                transition['sampling_features'] = sampling_features
             replay_buffer.add_transition(transition)
 
             if terminated or truncated:

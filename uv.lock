@@ -333,6 +333,7 @@ dependencies = [
     { name = "optax" },
     { name = "pillow" },
     { name = "scikit-learn" },
+    { name = "scipy" },
     { name = "tqdm" },
     { name = "wandb" },
 ]
@@ -359,6 +360,7 @@ requires-dist = [
     { name = "pillow", specifier = "==12.2.0" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "scikit-learn", specifier = "==1.8.0" },
+    { name = "scipy", specifier = "==1.17.1" },
     { name = "tqdm", specifier = "==4.67.3" },
     { name = "wandb", specifier = "==0.25.1" },
 ]

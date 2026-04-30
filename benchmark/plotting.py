@@ -90,7 +90,12 @@ def _plot_benchmark_grid(path: Path, env_ids, agent_ids, grouped, agent_colors):
 
 
 def _plot_state_coverage_grid(path: Path, env_ids, agent_ids, grouped, agent_colors):
-    coverage_env_ids = [env_id for env_id in env_ids if ENV_SPECS[env_id].primary_metric == STATE_COVERAGE_METRIC]
+    coverage_env_ids = [
+        env_id
+        for env_id in env_ids
+        if ENV_SPECS[env_id].primary_metric == STATE_COVERAGE_METRIC
+        or any(grouped.get((env_id, STATE_COVERAGE_METRIC, agent_id)) for agent_id in agent_ids)
+    ]
     if not coverage_env_ids:
         return
 

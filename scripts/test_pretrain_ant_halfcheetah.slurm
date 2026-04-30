@@ -1,17 +1,16 @@
 #!/bin/bash
 # One array task per (env, agent, seed) run lets SLURM schedule and retry the
 # jobs independently while keeping each run on a single GPU.
-#SBATCH --job-name=csf-ppo-v1
+#SBATCH --job-name=csf-frontier
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
-#SBATCH --constraint=gpu80
-#SBATCH --time=4:00:00
+#SBATCH --time=8:00:00
 #SBATCH --output=results/slurm_logs/test_%A_%a.out
 #SBATCH --error=results/slurm_logs/test_%A_%a.err
 #SBATCH --mail-type=BEGIN,END,FAIL
-#SBATCH --array=3,7%8
+#SBATCH --array=0,4%8
 
 set -euo pipefail
 
@@ -20,16 +19,18 @@ SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SO
 
 case "${USER_NETID}" in
   jl5824)
-    SUBMIT_ACCOUNT="eladgroup"
-    SUBMIT_PARTITION="pli"
-    SUBMIT_QOS="pli-test"
+    SUBMIT_ACCOUNT="${SUBMIT_ACCOUNT:-ehazan}"
+    SUBMIT_PARTITION="${SUBMIT_PARTITION:-ailab}"
+    SUBMIT_QOS="${SUBMIT_QOS:-gpu-short}"
+    SUBMIT_CONSTRAINT="${SUBMIT_CONSTRAINT:-}"
     MAIL_NETID="jl5824"
-    REPO_DIR="/scratch/gpfs/EHAZAN/jl5824/misl-in-jax"
+    REPO_DIR="/scratch/gpfs/EHAZAN/jl5824/misl-frontier"
     ;;
   aw1907)
-    SUBMIT_ACCOUNT="knorman"
-    SUBMIT_PARTITION=""
-    SUBMIT_QOS=""
+    SUBMIT_ACCOUNT="${SUBMIT_ACCOUNT:-knorman}"
+    SUBMIT_PARTITION="${SUBMIT_PARTITION:-}"
+    SUBMIT_QOS="${SUBMIT_QOS:-}"
+    SUBMIT_CONSTRAINT="${SUBMIT_CONSTRAINT:-}"
     MAIL_NETID="aw1907"
     REPO_DIR="/scratch/gpfs/KNORMAN/aw1907/misl-in-jax"
     ;;
@@ -37,6 +38,7 @@ case "${USER_NETID}" in
     SUBMIT_ACCOUNT="${SLURM_ACCOUNT:-}"
     SUBMIT_PARTITION="${SLURM_PARTITION:-}"
     SUBMIT_QOS="${SLURM_QOS:-}"
+    SUBMIT_CONSTRAINT="${SLURM_CONSTRAINT:-}"
     MAIL_NETID="${SLURM_MAIL_USER:-${USER_NETID}}"
     REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
     ;;
@@ -56,6 +58,9 @@ if [[ -z "${SLURM_JOB_ID:-}" && -z "${SLURM_ARRAY_JOB_ID:-}" ]]; then
   fi
   if [[ -n "${SUBMIT_QOS}" ]]; then
     SBATCH_ARGS+=("--qos=${SUBMIT_QOS}")
+  fi
+  if [[ -n "${SUBMIT_CONSTRAINT}" ]]; then
+    SBATCH_ARGS+=("--constraint=${SUBMIT_CONSTRAINT}")
   fi
   exec sbatch "${SBATCH_ARGS[@]}" "${SCRIPT_PATH}" "$@"
 fi
@@ -119,6 +124,14 @@ CSFPPO_ANT_LEGACY_REWARD_OVERRIDE="${CSFPPO_ANT_LEGACY_REWARD_OVERRIDE:-0}"
 CSFPPO_RESET_POSITION_NOISE_BASE_SCALE="${CSFPPO_RESET_POSITION_NOISE_BASE_SCALE:-0.1}"
 CSFPPO_RESET_POSITION_NOISE_TARGET_SCALE="${CSFPPO_RESET_POSITION_NOISE_TARGET_SCALE:-0.1}"
 CSFPPO_RESET_POSITION_NOISE_TARGET_STEP="${CSFPPO_RESET_POSITION_NOISE_TARGET_STEP:-10000000}"
+CSF_REPLAY_SAMPLER="${CSF_REPLAY_SAMPLER:-frontier_knn}"
+CSF_FRONTIER_FRACTION="${CSF_FRONTIER_FRACTION:-0.5}"
+CSF_FRONTIER_K="${CSF_FRONTIER_K:-10}"
+CSF_FRONTIER_ALPHA="${CSF_FRONTIER_ALPHA:-1.0}"
+CSF_FRONTIER_TAU="${CSF_FRONTIER_TAU:-50000.0}"
+CSF_FRONTIER_CACHE_SIZE="${CSF_FRONTIER_CACHE_SIZE:-50000}"
+CSF_FRONTIER_MIN_SIZE_BEFORE_SAMPLING="${CSF_FRONTIER_MIN_SIZE_BEFORE_SAMPLING:-1000}"
+CSF_FRONTIER_FEATURE_SOURCE="${CSF_FRONTIER_FEATURE_SOURCE:-next_coordinates}"
 
 NUM_AGENTS=${#AGENTS[@]}
 NUM_ENVS=${#ENVS[@]}
@@ -250,6 +263,9 @@ export CSFPPO_REPR_HIDDEN_DIMS CSFPPO_SF_HIDDEN_DIMS CSFPPO_ACTOR_HIDDEN_DIMS
 export CSFPPO_VALUE_HIDDEN_DIMS CSFPPO_ANT_LEGACY_REWARD_OVERRIDE
 export CSFPPO_RESET_POSITION_NOISE_BASE_SCALE CSFPPO_RESET_POSITION_NOISE_TARGET_SCALE
 export CSFPPO_RESET_POSITION_NOISE_TARGET_STEP
+export CSF_REPLAY_SAMPLER CSF_FRONTIER_FRACTION CSF_FRONTIER_K CSF_FRONTIER_ALPHA
+export CSF_FRONTIER_TAU CSF_FRONTIER_CACHE_SIZE CSF_FRONTIER_MIN_SIZE_BEFORE_SAMPLING
+export CSF_FRONTIER_FEATURE_SOURCE
 RUN_CONFIG_PATH="$(
   uv run python - <<'PY'
 from __future__ import annotations
@@ -278,7 +294,18 @@ def parse_optional_float(raw_value: str):
 
 run_dir = Path(os.environ['RUN_DIR'])
 agent_config_overrides = None
-if os.environ['AGENT_ID'] == 'csf_ppo':
+if os.environ['AGENT_ID'] == 'csf':
+    agent_config_overrides = {
+        'replay_sampler': os.environ['CSF_REPLAY_SAMPLER'],
+        'frontier_fraction': float(os.environ['CSF_FRONTIER_FRACTION']),
+        'frontier_k': int(os.environ['CSF_FRONTIER_K']),
+        'frontier_alpha': float(os.environ['CSF_FRONTIER_ALPHA']),
+        'frontier_tau': float(os.environ['CSF_FRONTIER_TAU']),
+        'frontier_cache_size': int(os.environ['CSF_FRONTIER_CACHE_SIZE']),
+        'frontier_min_size_before_sampling': int(os.environ['CSF_FRONTIER_MIN_SIZE_BEFORE_SAMPLING']),
+        'frontier_feature_source': os.environ['CSF_FRONTIER_FEATURE_SOURCE'],
+    }
+elif os.environ['AGENT_ID'] == 'csf_ppo':
     agent_config_overrides = {
         'lr': float(os.environ['CSFPPO_LR']),
         'observation_normalizer_mode': os.environ['CSFPPO_OBSERVATION_NORMALIZER_MODE'],

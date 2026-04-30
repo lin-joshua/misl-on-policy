@@ -75,6 +75,46 @@ class _FakeSamplingReplayBuffer(_FakeReplayBuffer):
         return {'observations': np.zeros((batch_size, 2), dtype=np.float32)}
 
 
+class _ConfigurableReplayBuffer(_FakeReplayBuffer):
+    instances = []
+
+    def __init__(self):
+        super().__init__()
+        self.replay_sampler = 'uniform'
+        self._last_sample_diagnostics = None
+
+    @classmethod
+    def create(cls, transition, size):
+        del transition, size
+        instance = cls()
+        cls.instances.append(instance)
+        return instance
+
+    def configure_frontier_sampler(self, *, replay_sampler='uniform', env_id=None, **kwargs):
+        del kwargs
+        supported_envs = {'ant', 'half_cheetah', 'quadruped', 'humanoid'}
+        self.replay_sampler = 'frontier_knn' if replay_sampler == 'frontier_knn' and env_id in supported_envs else 'uniform'
+
+    def sample(self, batch_size):
+        if self.replay_sampler == 'frontier_knn':
+            self._last_sample_diagnostics = {
+                'replay_frontier_fraction_effective': 0.5,
+                'replay_frontier_cache_size': 8.0,
+                'replay_frontier_valid_candidates': 6.0,
+                'replay_frontier_mean_sample_weight': 1.5,
+                'replay_frontier_mean_rarity': 2.5,
+                'replay_frontier_uniform_fallback_fraction': 0.0,
+            }
+        else:
+            self._last_sample_diagnostics = None
+        return {'observations': np.zeros((batch_size, 2), dtype=np.float32)}
+
+    def get_last_sample_diagnostics(self):
+        if self._last_sample_diagnostics is None:
+            return None
+        return dict(self._last_sample_diagnostics)
+
+
 class _FakeLatentAgent:
     uses_latents = True
     needs_next_actions = False
@@ -508,6 +548,157 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
                 run_single_experiment(run_config)
 
         self.assertEqual(_CountingAgent.update_calls, 2)
+
+
+class BenchmarkEngineReplaySamplerTest(unittest.TestCase):
+    def test_csf_collection_passes_sampling_features_into_replay_metadata(self):
+        train_env = _FakeEnv()
+        eval_env = _FakeEnv()
+        _FakeReplayBuffer.instances.clear()
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_config = RunConfig(
+                agent_id='csf',
+                env_id='ant',
+                seed=0,
+                run_dir=tmp_dir,
+                train_steps=1,
+                seed_steps=5,
+                eval_interval=10,
+                eval_episodes=0,
+            )
+
+            with (
+                mock.patch('benchmark.engine.make_online_env', side_effect=[train_env, eval_env]),
+                mock.patch.dict(
+                    'benchmark.engine.ENV_SPECS',
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=1, vectorization_mode='sync')},
+                    clear=False,
+                ),
+                mock.patch(
+                    'benchmark.engine.build_agent_config',
+                    return_value={
+                        'batch_size': 256,
+                        'latent_dim': 2,
+                        'random_action_warmup': False,
+                        'replay_sampler': 'frontier_knn',
+                    },
+                ),
+                mock.patch.dict('benchmark.engine.agent_classes', {'csf': _FakeLatentAgent}, clear=False),
+                mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_FakeReplayBuffer.create),
+                mock.patch('benchmark.engine._maybe_load_observation_normalizer', return_value=None),
+                mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+            ):
+                run_single_experiment(run_config)
+
+        replay_buffer = _FakeReplayBuffer.instances[-1]
+        np.testing.assert_array_equal(
+            replay_buffer.transitions[0]['sampling_features'],
+            np.array([1.0, 1.0], dtype=np.float32),
+        )
+
+    def test_non_csf_agents_ignore_frontier_sampler_configuration(self):
+        train_env = _FakeEnv()
+        eval_env = _FakeEnv()
+        _ConfigurableReplayBuffer.instances.clear()
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_config = RunConfig(
+                agent_id='sac',
+                env_id='ant',
+                seed=0,
+                run_dir=tmp_dir,
+                train_steps=1,
+                seed_steps=0,
+                eval_interval=10,
+                eval_episodes=0,
+                log_interval=1,
+                num_epochs=2,
+            )
+
+            with (
+                mock.patch('benchmark.engine.make_online_env', side_effect=[train_env, eval_env]),
+                mock.patch.dict(
+                    'benchmark.engine.ENV_SPECS',
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=1, vectorization_mode='sync')},
+                    clear=False,
+                ),
+                mock.patch(
+                    'benchmark.engine.build_agent_config',
+                    return_value={
+                        'batch_size': 1,
+                        'random_action_warmup': False,
+                        'replay_sampler': 'frontier_knn',
+                    },
+                ),
+                mock.patch.dict('benchmark.engine.agent_classes', {'sac': _CountingAgent}, clear=False),
+                mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_ConfigurableReplayBuffer.create),
+                mock.patch('benchmark.engine._maybe_load_observation_normalizer', return_value=None),
+                mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+            ):
+                run_single_experiment(run_config)
+
+        replay_buffer = _ConfigurableReplayBuffer.instances[-1]
+        self.assertEqual(replay_buffer.replay_sampler, 'uniform')
+
+    def test_frontier_diagnostics_log_only_when_frontier_sampler_is_enabled(self):
+        def run_case(replay_sampler):
+            train_env = _FakeEnv()
+            eval_env = _FakeEnv()
+            _ConfigurableReplayBuffer.instances.clear()
+
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                run_config = RunConfig(
+                    agent_id='csf',
+                    env_id='ant',
+                    seed=0,
+                    run_dir=tmp_dir,
+                    train_steps=1,
+                    seed_steps=0,
+                    eval_interval=10,
+                    eval_episodes=0,
+                    log_interval=1,
+                    num_epochs=2,
+                )
+
+                with (
+                    mock.patch('benchmark.engine.make_online_env', side_effect=[train_env, eval_env]),
+                    mock.patch.dict(
+                        'benchmark.engine.ENV_SPECS',
+                        {'ant': replace(ENV_SPECS['ant'], parallel_workers=1, vectorization_mode='sync')},
+                        clear=False,
+                    ),
+                    mock.patch(
+                        'benchmark.engine.build_agent_config',
+                        return_value={
+                            'batch_size': 1,
+                            'latent_dim': 2,
+                            'random_action_warmup': False,
+                            'replay_sampler': replay_sampler,
+                        },
+                    ),
+                    mock.patch.dict('benchmark.engine.agent_classes', {'csf': _FakeLatentAgent}, clear=False),
+                    mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_ConfigurableReplayBuffer.create),
+                    mock.patch('benchmark.engine._maybe_load_observation_normalizer', return_value=None),
+                    mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                    mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+                ):
+                    run_single_experiment(run_config)
+
+                with Path(tmp_dir, 'train.csv').open(newline='') as handle:
+                    rows = list(csv.DictReader(handle))
+
+            return rows[0]
+
+        frontier_row = run_case('frontier_knn')
+        uniform_row = run_case('uniform')
+
+        self.assertIn('training/replay_frontier_fraction_effective', frontier_row)
+        self.assertIn('training/replay_frontier_mean_rarity', frontier_row)
+        self.assertNotIn('training/replay_frontier_fraction_effective', uniform_row)
+        self.assertNotIn('training/replay_frontier_mean_rarity', uniform_row)
 
     def test_on_policy_agents_use_dedicated_rollout_path(self):
         created_envs = []

@@ -208,7 +208,19 @@ def inspect_job_output(job: BenchmarkJob, target_train_steps: int):
             'eval_path': str(job.eval_path),
         }
 
-    last_step = int(float(rows[-1]['step']))
+    last_step = None
+    for row in rows:
+        try:
+            step = int(float(row['step']))
+        except (KeyError, TypeError, ValueError):
+            continue
+        last_step = step
+    if last_step is None:
+        return {
+            'state': 'empty',
+            'last_step': None,
+            'eval_path': str(job.eval_path),
+        }
     return {
         'state': 'complete' if last_step >= target_train_steps else 'incomplete',
         'last_step': last_step,

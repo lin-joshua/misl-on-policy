@@ -269,6 +269,48 @@ class BenchmarkLauncherTest(unittest.TestCase):
             self.assertTrue((benchmark_dir / 'plots' / 'benchmark_grid.png').exists())
             self.assertTrue((benchmark_dir / 'plots' / 'state_coverage_vs_env_steps.png').exists())
 
+    def test_plot_only_handles_partially_written_eval_tail(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            benchmark_dir = Path(tmpdir) / 'benchmark'
+            manifest = {
+                'created_at': '2026-04-05T00:00:00',
+                'benchmark_dir': str(benchmark_dir),
+                'agents': ['csf'],
+                'envs': ['ant'],
+                'seeds': [0],
+                'suite': 'default',
+                'train_steps': 3,
+                'seed_steps': 1,
+                'eval_interval': 1,
+                'eval_episodes': 1,
+            }
+            launchers.write_manifest(benchmark_dir, manifest)
+            jobs = launchers.materialize_jobs(
+                benchmark_dir,
+                env_ids=['ant'],
+                agent_ids=['csf'],
+                seeds=[0],
+                train_steps=3,
+                seed_steps=1,
+                eval_interval=1,
+                eval_episodes=1,
+            )
+
+            job = jobs[0]
+            job.eval_path.parent.mkdir(parents=True, exist_ok=True)
+            job.eval_path.write_text(
+                'step,evaluation/pretraining.num_unique_states\n'
+                '1,1.0\n'
+                '2,2.0\n'
+                'partial-write\n'
+            )
+
+            with self.assertRaises(RuntimeError) as ctx:
+                main(['--plot_only', f'--save_dir={benchmark_dir}'])
+
+            self.assertIn('last_step=2', str(ctx.exception))
+            self.assertTrue((benchmark_dir / 'plots' / 'state_coverage_vs_env_steps.png').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

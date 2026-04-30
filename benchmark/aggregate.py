@@ -6,6 +6,8 @@ import numpy as np
 
 from benchmark.registry import ENV_SPECS
 
+STATE_COVERAGE_METRIC = 'evaluation/pretraining.num_unique_states'
+
 
 def _read_csv_rows(path: Path):
     with path.open() as f:
@@ -15,7 +17,22 @@ def _read_csv_rows(path: Path):
 def _parse_float(value):
     if value is None or value == '':
         return None
-    return float(value)
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _parse_step(row):
+    value = _parse_float(row.get('step'))
+    if value is None:
+        return None
+    return int(value)
+
+
+def _metric_keys_for_env(env_spec):
+    metric_keys = [env_spec.primary_metric, *env_spec.secondary_metrics, STATE_COVERAGE_METRIC]
+    return tuple(dict.fromkeys(metric_keys))
 
 
 def aggregate_benchmark(benchmark_dir: str, env_ids, agent_ids, seeds):
@@ -28,7 +45,7 @@ def aggregate_benchmark(benchmark_dir: str, env_ids, agent_ids, seeds):
 
     for env_id in env_ids:
         env_spec = ENV_SPECS[env_id]
-        metric_keys = (env_spec.primary_metric, *env_spec.secondary_metrics)
+        metric_keys = _metric_keys_for_env(env_spec)
         for agent_id in agent_ids:
             for seed in seeds:
                 eval_path = benchmark_path / 'runs' / env_id / agent_id / f'seed_{seed}' / 'eval.csv'
@@ -38,21 +55,20 @@ def aggregate_benchmark(benchmark_dir: str, env_ids, agent_ids, seeds):
                 if not rows:
                     continue
 
+                last_valid_by_metric = {}
                 for row in rows:
-                    step = int(float(row['step']))
+                    step = _parse_step(row)
+                    if step is None:
+                        continue
                     for metric_key in metric_keys:
                         metric_value = _parse_float(row.get(metric_key))
                         if metric_value is None:
                             continue
                         curve_values[(env_id, agent_id, metric_key, step)].append(metric_value)
+                        last_valid_by_metric[metric_key] = (step, metric_value)
 
-                last_row = rows[-1]
-                last_step = int(float(last_row['step']))
-                for metric_key in metric_keys:
-                    metric_value = _parse_float(last_row.get(metric_key))
-                    if metric_value is None:
-                        continue
-                    final_values[(env_id, agent_id, metric_key, last_step)].append(metric_value)
+                for metric_key, (step, metric_value) in last_valid_by_metric.items():
+                    final_values[(env_id, agent_id, metric_key, step)].append(metric_value)
 
     curve_rows = []
     for (env_id, agent_id, metric_key, step), values in sorted(curve_values.items()):

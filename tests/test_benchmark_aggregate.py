@@ -32,6 +32,58 @@ class BenchmarkAggregateTest(unittest.TestCase):
             self.assertEqual(len(ant_final), 1)
             self.assertEqual(ant_final[0]['mean'], 12.0)
 
+    def test_aggregation_ignores_malformed_tail_rows(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_dir = root / 'runs' / 'ant' / 'csf' / 'seed_0'
+            run_dir.mkdir(parents=True, exist_ok=True)
+            eval_path = run_dir / 'eval.csv'
+            with eval_path.open('w', newline='') as f:
+                writer = csv.DictWriter(
+                    f,
+                    fieldnames=['step', 'evaluation/pretraining.num_unique_states'],
+                )
+                writer.writeheader()
+                writer.writerow({'step': 1, 'evaluation/pretraining.num_unique_states': 3.0})
+                writer.writerow({'step': 2, 'evaluation/pretraining.num_unique_states': 5.0})
+                f.write('partial-write\n')
+
+            curve_rows, final_rows = aggregate_benchmark(str(root), ['ant'], ['csf'], [0])
+
+            self.assertEqual([row['step'] for row in curve_rows], [1, 2])
+            self.assertEqual(len(final_rows), 1)
+            self.assertEqual(final_rows[0]['step'], 2)
+            self.assertEqual(final_rows[0]['mean'], 5.0)
+
+    def test_state_coverage_metric_is_aggregated_when_not_primary_metric(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_dir = root / 'runs' / 'kitchen' / 'csf' / 'seed_0'
+            run_dir.mkdir(parents=True, exist_ok=True)
+            with (run_dir / 'eval.csv').open('w', newline='') as f:
+                writer = csv.DictWriter(
+                    f,
+                    fieldnames=[
+                        'step',
+                        'evaluation/pretraining.kitchen.total_completed_tasks',
+                        'evaluation/pretraining.num_unique_states',
+                    ],
+                )
+                writer.writeheader()
+                writer.writerow(
+                    {
+                        'step': 1,
+                        'evaluation/pretraining.kitchen.total_completed_tasks': 2.0,
+                        'evaluation/pretraining.num_unique_states': 7.0,
+                    }
+                )
+
+            curve_rows, _ = aggregate_benchmark(str(root), ['kitchen'], ['csf'], [0])
+
+            metrics = {row['metric'] for row in curve_rows}
+            self.assertIn('evaluation/pretraining.kitchen.total_completed_tasks', metrics)
+            self.assertIn('evaluation/pretraining.num_unique_states', metrics)
+
 
 if __name__ == '__main__':
     unittest.main()
