@@ -22,7 +22,7 @@ case "${USER_NETID}" in
   jl5824)
     SUBMIT_ACCOUNT="eladgroup"
     SUBMIT_PARTITION="pli"
-    SUBMIT_QOS="pli-test"
+    SUBMIT_QOS="pli-short"
     MAIL_NETID="jl5824"
     REPO_DIR="/scratch/gpfs/EHAZAN/jl5824/misl-in-jax"
     ;;
@@ -133,8 +133,8 @@ fi
 
 BENCHMARK_DIR="${REPO_DIR}/results/experiments/ant_halfcheetah_60m_${SLURM_ARRAY_JOB_ID}"
 WANDB_ENABLED="${WANDB_ENABLED:-1}"
-WANDB_PROJECT="${WANDB_PROJECT:-misl-working}"
-WANDB_ENTITY="${WANDB_ENTITY:-alexa-princeton}"
+WANDB_PROJECT="${WANDB_PROJECT:-misl-in-jax}"
+WANDB_ENTITY="${WANDB_ENTITY:-joshua-lin}"
 WANDB_GROUP="${WANDB_GROUP:-$(basename "${BENCHMARK_DIR}")}"
 WANDB_TAGS="${WANDB_TAGS:-slurm,ant_halfcheetah,60m}"
 WANDB_MODE="${WANDB_MODE:-offline}"

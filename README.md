@@ -133,8 +133,8 @@ uv run python main_benchmark.py \
   --eval_interval=1 \
   --eval_episodes=1 \
   --wandb \
-  --wandb_project=misl-working \
-  --wandb_entity=alexa-princeton
+  --wandb_project=misl-in-jax \
+  --wandb_entity=joshua-lin
 ```
 
 `wandb` logging is optional. CSV logs under each run directory remain the canonical inputs for aggregation and plotting.
