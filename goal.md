@@ -78,17 +78,19 @@ Modify the off-policy replay buffer path, which currently uses uniform sampling,
 ## SLURM
 
 - Prefer batch array jobs, one GPU per `(agent, seed)` for the Ant-only phase.
-- Use account `eladgroup`, partition `pli`, QOS `pli-short`, and GPU constraint `gpu80`.
-- Write a dedicated submission script for this experiment rather than relying on the generic `main_benchmark.py --launcher=slurm` path. The script must encode the required account, partition, QOS, GPU constraint, job name, result directory, wandb offline settings, and exact Ant-only CSF run matrix.
+- Use account `eladgroup`, partition `pli`, QOS `pli-low`, and GPU constraint `gpu80`.
+- Write a dedicated submission script for this experiment rather than relying on the generic `main_benchmark.py --launcher=slurm` path. The script must encode the required account, partition, QOS, GPU constraint, job name, result directory, wandb offline settings, exact Ant-only CSF run matrix, and SLURM mail settings `#SBATCH --mail-type=BEGIN,END,FAIL` plus `#SBATCH --mail-user=jl5824@princeton.edu`.
 - Use descriptive SLURM job names that identify the project, Ant-only scope, replay hypothesis, agent set, and run length when possible, for example `csf-ant-replay-<hypothesis>-4h`.
 - Minimize requested GPU time per job. Start with the smallest request supported by previous comparable runs.
 - Do not request more than 12 hours.
 - Validated preflight forms:
-  - `sbatch --test-only --account=eladgroup --partition=pli --qos=pli-short --gres=gpu:1 --constraint=gpu80 --cpus-per-task=8 --time=04:00:00 --wrap='hostname'`
-  - `sbatch --test-only --account=eladgroup --partition=pli --qos=pli-short --gres=gpu:1 --constraint=gpu80 --cpus-per-task=8 --time=06:00:00 --wrap='hostname'`
-  - `sbatch --test-only --account=eladgroup --partition=pli --qos=pli-short --gres=gpu:1 --constraint=gpu80 --cpus-per-task=8 --time=12:00:00 --wrap='hostname'`
+  - `sbatch --test-only --account=eladgroup --partition=pli --qos=pli-low --gres=gpu:1 --constraint=gpu80 --cpus-per-task=8 --time=04:00:00 --wrap='hostname'`
+  - `sbatch --test-only --account=eladgroup --partition=pli --qos=pli-low --gres=gpu:1 --constraint=gpu80 --cpus-per-task=8 --time=06:00:00 --wrap='hostname'`
+  - `sbatch --test-only --account=eladgroup --partition=pli --qos=pli-low --gres=gpu:1 --constraint=gpu80 --cpus-per-task=8 --time=12:00:00 --wrap='hostname'`
 - Always run `sbatch --test-only ...` before submission.
 - After submission, record the job ID immediately in the detailed experiment note, wait until the job has started successfully, then monitor with `squeue`, `sacct`, run logs, and partial `train.csv`/`eval.csv` outputs using the cadence above.
+- Autonomous loop: when Codex is only waiting on cluster output, it should first write all run state to `experiments.md`, detailed experiment notes, and monitor JSONs. It may then run `scripts/resume_codex_on_state_change.sh --detach --poll-seconds 900 --session-id <codex-session-id> --job-id <slurm-job-id> --resume-on-completion <run-log-or-artifact>...` and end its turn. The watcher itself has no reasoning context; it relies on `codex exec resume <session-id>` for conversation history and on repo artifacts for source-of-truth state. Its `/goal resume` prompt must tell Codex to read `goal.md`, `experiments.md`, latest `experiments/` notes, and watcher/monitor state before acting, and to avoid repeating completed work; on job completion, it should briefly identify the terminal job state and ask Codex to inspect outputs, update notes, and run the needed wall-clock/metric checks.
+- Do not modify `goal.md` unless absolutely necessary. Any modifications must be as **concise** as possible. 
 - Avoid long interactive allocations; use them only for short CUDA/JAX diagnosis.
 - Cluster jobs must pass `--wandb --wandb_mode=offline` to benchmark runs or set the equivalent `RunConfig` fields in dedicated scripts. Do not rely only on the `WANDB_MODE` environment variable unless the script explicitly propagates it into `RunConfig.wandb_mode`.
 
