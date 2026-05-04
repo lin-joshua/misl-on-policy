@@ -218,6 +218,24 @@ def _use_episode_skill_treatment_for_on_policy_latents(config) -> bool:
     return bool(config.get('use_csf_skill_treatment', False))
 
 
+def _configure_replay_sampling(replay_buffer, run_config: RunConfig, config):
+    if run_config.agent_id != 'csf':
+        return
+
+    replay_sampling = str(config.get('replay_sampling', 'uniform'))
+    if replay_sampling == 'uniform':
+        return
+    if replay_sampling != 'recent_uniform':
+        raise ValueError(f'Unsupported replay_sampling `{replay_sampling}`.')
+    if run_config.env_id != 'ant':
+        raise ValueError('recent_uniform replay is currently scoped to CSF Ant experiments.')
+
+    replay_buffer.configure_recent_sampling(
+        fraction=config.get('recent_replay_fraction', 0.25),
+        window=config.get('recent_replay_window', 100_000),
+    )
+
+
 def _make_env_factory(env_id, frame_stack, coord_rounding_decimals, seed, agent_id=None, env_options=None):
     return partial(
         make_online_env,
@@ -731,6 +749,7 @@ def run_single_experiment(run_config: RunConfig):
     if not getattr(agent_class, 'is_on_policy', False):
         replay_buffer = ReplayBuffer.create(example_transition, size=env_spec.buffer_size)
         replay_buffer.return_next_actions = agent_class.needs_next_actions
+        _configure_replay_sampling(replay_buffer, run_config, config)
 
     example_batch = jax.tree_util.tree_map(lambda value: np.asarray(value)[None], example_transition)
     agent = agent_class.create(run_config.seed, example_batch, config)

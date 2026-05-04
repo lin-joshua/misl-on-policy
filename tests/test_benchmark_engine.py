@@ -11,7 +11,14 @@ import gymnasium
 import numpy as np
 from gymnasium import spaces
 
-from benchmark.engine import RunConfig, _log_eval_metrics, _maybe_create_online_observation_normalizer, _set_reset_noise_step, run_single_experiment
+from benchmark.engine import (
+    RunConfig,
+    _configure_replay_sampling,
+    _log_eval_metrics,
+    _maybe_create_online_observation_normalizer,
+    _set_reset_noise_step,
+    run_single_experiment,
+)
 from benchmark.registry import ENV_SPECS
 from utils.state_normalizer import OnlineObservationNormalizer
 
@@ -73,6 +80,16 @@ class _FakeReplayBuffer:
 class _FakeSamplingReplayBuffer(_FakeReplayBuffer):
     def sample(self, batch_size):
         return {'observations': np.zeros((batch_size, 2), dtype=np.float32)}
+
+
+class _ConfiguredReplayBuffer(_FakeReplayBuffer):
+    def __init__(self):
+        super().__init__()
+        self.recent_sampling_calls = []
+
+    def configure_recent_sampling(self, *, fraction, window=None):
+        self.recent_sampling_calls.append({'fraction': fraction, 'window': window})
+        return self
 
 
 class _FakeLatentAgent:
@@ -421,6 +438,72 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
         np.testing.assert_array_equal(replay_buffer.transitions[0]['latents'], np.array([1.0, 0.0], dtype=np.float32))
         np.testing.assert_array_equal(replay_buffer.transitions[0]['actions'], np.array([0.25], dtype=np.float32))
         np.testing.assert_array_equal(train_env.actions[0], np.array([0.25], dtype=np.float32))
+
+    def test_csf_ant_recent_replay_configures_buffer(self):
+        train_env = _FakeEnv()
+        eval_env = _FakeEnv()
+        _ConfiguredReplayBuffer.instances.clear()
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_config = RunConfig(
+                agent_id='csf',
+                env_id='ant',
+                seed=0,
+                run_dir=tmp_dir,
+                train_steps=1,
+                seed_steps=5,
+                eval_interval=10,
+                eval_episodes=0,
+            )
+
+            with (
+                mock.patch('benchmark.engine.make_online_env', side_effect=[train_env, eval_env]),
+                mock.patch.dict(
+                    'benchmark.engine.ENV_SPECS',
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=1, vectorization_mode='sync')},
+                    clear=False,
+                ),
+                mock.patch(
+                    'benchmark.engine.build_agent_config',
+                    return_value={
+                        'batch_size': 256,
+                        'latent_dim': 2,
+                        'random_action_warmup': False,
+                        'replay_sampling': 'recent_uniform',
+                        'recent_replay_fraction': 0.4,
+                        'recent_replay_window': 7,
+                    },
+                ),
+                mock.patch.dict('benchmark.engine.agent_classes', {'csf': _FakeLatentAgent}, clear=False),
+                mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_ConfiguredReplayBuffer.create),
+                mock.patch('benchmark.engine._maybe_load_observation_normalizer', return_value=None),
+                mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+            ):
+                run_single_experiment(run_config)
+
+        replay_buffer = _ConfiguredReplayBuffer.instances[-1]
+        self.assertEqual(replay_buffer.recent_sampling_calls, [{'fraction': 0.4, 'window': 7}])
+
+    def test_recent_replay_rejects_non_ant_scope(self):
+        replay_buffer = _ConfiguredReplayBuffer()
+        run_config = RunConfig(
+            agent_id='csf',
+            env_id='half_cheetah',
+            seed=0,
+            run_dir='unused',
+            train_steps=1,
+            seed_steps=0,
+            eval_interval=1,
+            eval_episodes=0,
+        )
+
+        with self.assertRaisesRegex(ValueError, 'scoped to CSF Ant'):
+            _configure_replay_sampling(
+                replay_buffer,
+                run_config,
+                {'replay_sampling': 'recent_uniform'},
+            )
 
     def test_parallel_workers_collect_batched_latent_transitions(self):
         created_envs = []

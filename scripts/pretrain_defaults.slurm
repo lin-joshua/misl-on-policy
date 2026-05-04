@@ -23,7 +23,7 @@ case "${USER_NETID}" in
   jl5824)
     SUBMIT_ACCOUNT="eladgroup"
     SUBMIT_PARTITION="pli"
-    SUBMIT_QOS="pli-short"
+    SUBMIT_QOS="pli-low"
     MAIL_NETID="jl5824"
     REPO_DIR="/scratch/gpfs/EHAZAN/jl5824/misl-in-jax"
     ;;

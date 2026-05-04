@@ -129,7 +129,8 @@ class ReplayBuffer(Dataset):
 
         buffer_dict = jax.tree_util.tree_map(create_buffer, init_dataset)
         dataset = cls(buffer_dict)
-        dataset.size = dataset.pointer = get_size(init_dataset)
+        dataset.size = get_size(init_dataset)
+        dataset.pointer = dataset.size % dataset.max_size
         return dataset
 
     def __init__(self, *args, **kwargs):
@@ -138,6 +139,53 @@ class ReplayBuffer(Dataset):
         self.max_size = get_size(self._dict)
         self.size = 0
         self.pointer = 0
+        self.replay_sampling = 'uniform'
+        self.recent_fraction = 0.0
+        self.recent_window = None
+
+    def configure_recent_sampling(self, *, fraction: float, window: int | None = None):
+        """Configure uniform sampling with an additional recent-transition mixture."""
+        fraction = float(fraction)
+        if fraction < 0.0 or fraction > 1.0:
+            raise ValueError(f'Recent replay fraction must be in [0, 1], got {fraction}.')
+        if window is not None:
+            window = int(window)
+            if window <= 0:
+                raise ValueError(f'Recent replay window must be positive, got {window}.')
+
+        self.replay_sampling = 'recent_uniform' if fraction > 0.0 else 'uniform'
+        self.recent_fraction = fraction
+        self.recent_window = window
+        return self
+
+    def get_random_idxs(self, num_idxs):
+        """Return replay indices using the configured sampling strategy."""
+        if self.replay_sampling != 'recent_uniform':
+            return super().get_random_idxs(num_idxs)
+
+        num_recent = int(np.floor(num_idxs * self.recent_fraction))
+        if num_idxs > 0 and self.recent_fraction > 0.0:
+            num_recent = max(1, num_recent)
+        num_recent = min(num_recent, num_idxs)
+        num_uniform = num_idxs - num_recent
+
+        idxs = []
+        if num_uniform > 0:
+            idxs.append(np.random.randint(self.size, size=num_uniform))
+        if num_recent > 0:
+            idxs.append(self._get_recent_idxs(num_recent))
+        idxs = np.concatenate(idxs) if idxs else np.zeros(0, dtype=np.int64)
+        np.random.shuffle(idxs)
+        return idxs
+
+    def _get_recent_idxs(self, num_idxs):
+        window = self.size if self.recent_window is None else min(self.size, self.recent_window)
+        if self.size < self.max_size:
+            start = self.size - window
+            return np.random.randint(start, self.size, size=num_idxs)
+
+        offsets = np.random.randint(window, size=num_idxs)
+        return (self.pointer - 1 - offsets) % self.max_size
 
     def add_transition(self, transition):
         """Add a transition to the replay buffer."""
@@ -147,8 +195,8 @@ class ReplayBuffer(Dataset):
 
         jax.tree_util.tree_map(set_idx, self._dict, transition)
         self.pointer = (self.pointer + 1) % self.max_size
-        self.size = max(self.pointer, self.size)
-            
+        self.size = min(self.size + 1, self.max_size)
+
     def clear(self):
         """Clear the replay buffer."""
         self.size = self.pointer = 0
