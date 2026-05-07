@@ -1,5 +1,6 @@
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -113,6 +114,38 @@ class BenchmarkLauncherTest(unittest.TestCase):
             )
 
             with mock.patch('benchmark.launchers.subprocess.Popen') as mock_popen:
+                mock_popen.return_value = mock.Mock()
+                handle = launchers._spawn_local_job(
+                    jobs[0],
+                    slot_index=0,
+                    device=None,
+                    main_script_path=Path('/tmp/main_benchmark.py'),
+                    cwd=benchmark_dir,
+                )
+
+            env = mock_popen.call_args.kwargs['env']
+            self.assertEqual(env['JAX_PLATFORMS'], 'cpu')
+            handle.stdout_handle.close()
+            handle.stderr_handle.close()
+
+    def test_spawn_local_job_treats_empty_cuda_visible_devices_as_no_device(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            benchmark_dir = Path(tmpdir) / 'benchmark'
+            jobs = launchers.materialize_jobs(
+                benchmark_dir,
+                env_ids=['ant'],
+                agent_ids=['csf'],
+                seeds=[0],
+                train_steps=2,
+                seed_steps=1,
+                eval_interval=1,
+                eval_episodes=1,
+            )
+
+            with (
+                mock.patch.dict(os.environ, {'CUDA_VISIBLE_DEVICES': ''}, clear=False),
+                mock.patch('benchmark.launchers.subprocess.Popen') as mock_popen,
+            ):
                 mock_popen.return_value = mock.Mock()
                 handle = launchers._spawn_local_job(
                     jobs[0],

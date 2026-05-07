@@ -89,6 +89,15 @@ class MainBenchmarkCliValidationTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             parse_args(['--launcher=slurm'])
 
+    def test_agent_config_overrides_json_must_be_object(self):
+        with self.assertRaises(SystemExit):
+            parse_args(['--agent_config_overrides_json=[]'])
+
+    def test_agent_config_overrides_json_accepts_object(self):
+        args = parse_args(['--agent_config_overrides_json={"replay_priority_mode":"sf_disagreement"}'])
+
+        self.assertEqual(args.agent_config_overrides_json, '{"replay_priority_mode":"sf_disagreement"}')
+
     def test_plot_only_requires_existing_manifest(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             benchmark_dir = Path(tmpdir) / 'benchmark'

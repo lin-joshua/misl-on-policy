@@ -214,6 +214,25 @@ def _resolve_training_schedule(run_config: RunConfig, env_spec):
     return UpdateSchedule(updates_per_step=get_updates_per_env_step(env_spec.env_id))
 
 
+def _configure_replay_priority(run_config: RunConfig, agent_class, config, replay_buffer) -> bool:
+    mode = config.get('replay_priority_mode', 'uniform')
+    if mode in (None, 'uniform'):
+        return False
+    if run_config.agent_id != 'csf' or agent_class.__name__ != 'CSFAgent':
+        raise ValueError(f'Replay priority mode `{mode}` is only supported for CSF.')
+    if mode != 'sf_disagreement':
+        raise ValueError(f'Unsupported replay priority mode `{mode}`.')
+
+    replay_buffer.enable_priority_sampling(
+        uniform_prob=config.get('replay_priority_uniform_prob', 0.75),
+        epsilon=config.get('replay_priority_epsilon', 1e-6),
+        priority_cap=config.get('replay_priority_cap', 10.0),
+        initial_priority=config.get('replay_priority_initial', 1.0),
+    )
+    replay_buffer.return_sample_indices = True
+    return True
+
+
 def _use_episode_skill_treatment_for_on_policy_latents(config) -> bool:
     return bool(config.get('use_csf_skill_treatment', False))
 
@@ -728,9 +747,11 @@ def run_single_experiment(run_config: RunConfig):
         example_transition['latents'] = np.zeros(config['latent_dim'], dtype=np.float32)
 
     replay_buffer = None
+    replay_priority_enabled = False
     if not getattr(agent_class, 'is_on_policy', False):
         replay_buffer = ReplayBuffer.create(example_transition, size=env_spec.buffer_size)
         replay_buffer.return_next_actions = agent_class.needs_next_actions
+        replay_priority_enabled = _configure_replay_priority(run_config, agent_class, config, replay_buffer)
 
     example_batch = jax.tree_util.tree_map(lambda value: np.asarray(value)[None], example_transition)
     agent = agent_class.create(run_config.seed, example_batch, config)
@@ -815,6 +836,8 @@ def run_single_experiment(run_config: RunConfig):
     expl_metrics_acc = {}
     update_info = None
     update_budget = 0.0
+    replay_priority_update_counter = 0
+    replay_priority_update_period = max(1, int(config.get('replay_priority_update_period', 1)))
 
     def sample_episode_latents(batch_size):
         nonlocal expl_rng
@@ -837,7 +860,7 @@ def run_single_experiment(run_config: RunConfig):
             expl_metrics_acc.setdefault(f'exploration/{key}', []).append(value)
 
     def maybe_update_log_eval(step):
-        nonlocal agent, update_info, last_time, update_budget
+        nonlocal agent, update_info, last_time, update_budget, replay_priority_update_counter
         training_steps_since_seed = step - run_config.seed_steps
         can_update = (
             replay_buffer.size >= max(run_config.seed_steps, config['batch_size'])
@@ -855,9 +878,32 @@ def run_single_experiment(run_config: RunConfig):
         for _ in range(num_updates):
             batch = replay_buffer.sample(config['batch_size'])
             agent, update_info = agent.update(batch)
+            if (
+                replay_priority_enabled
+                and replay_priority_update_counter % replay_priority_update_period == 0
+                and 'indices' in batch
+            ):
+                priority_batch = {
+                    'observations': batch['observations'],
+                    'latents': batch['latents'],
+                    'actions': batch['actions'],
+                }
+                priorities = np.asarray(agent.estimate_replay_priorities(priority_batch), dtype=np.float32)
+                priority_info = replay_buffer.update_priorities(batch['indices'], priorities)
+                if priority_info:
+                    update_info = dict(update_info)
+                    update_info.update(priority_info)
+            replay_priority_update_counter += 1
 
         if step % run_config.log_interval == 0 and update_info is not None:
             train_metrics = {f'training/{key}': float(np.asarray(value)) for key, value in update_info.items()}
+            if replay_priority_enabled:
+                train_metrics.update(
+                    {
+                        f'training/{key}': float(np.asarray(value))
+                        for key, value in replay_buffer.last_priority_diagnostics.items()
+                    }
+                )
             train_metrics['time/epoch_time'] = (time.time() - last_time) / run_config.log_interval
             train_metrics['time/total_time'] = time.time() - first_time
             train_metrics.update(_mean_dict(expl_metrics_acc))

@@ -276,6 +276,18 @@ class CSFAgent(flax.struct.PyTreeNode):
         actions = _sample_or_mode(dist, seed=seed, temperature=temperature)
         return jnp.clip(actions, -1, 1)
 
+    @jax.jit
+    def estimate_replay_priorities(self, batch):
+        """Estimate replay priorities from current SF Q-head disagreement."""
+        successor_features = self.sf_state(
+            batch['observations'],
+            batch['latents'],
+            batch['actions'],
+            goal_encoded=True,
+        )
+        qs = jnp.einsum('ebd,bd->eb', successor_features, batch['latents'])
+        return jnp.std(qs, axis=0)
+
     @classmethod
     def create(cls, seed, example_batch, config):
         rng = jax.random.PRNGKey(seed)
@@ -379,6 +391,12 @@ def get_config():
             normalize_q_loss=False,
             turn_off_dones=True,
             random_action_warmup=False,
+            replay_priority_mode='uniform',
+            replay_priority_uniform_prob=0.75,
+            replay_priority_epsilon=1e-6,
+            replay_priority_cap=10.0,
+            replay_priority_initial=1.0,
+            replay_priority_update_period=64,
             encoder=ml_collections.config_dict.placeholder(str),
             repr_activation='relu',
             sf_activation='relu',

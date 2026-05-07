@@ -297,7 +297,7 @@ def _spawn_local_job(job: BenchmarkJob, *, slot_index: int, device: str | None, 
         env['CUDA_VISIBLE_DEVICES'] = device
         env.setdefault('JAX_PLATFORMS', 'cuda')
         env['XLA_PYTHON_CLIENT_PREALLOCATE'] = 'false'
-    elif 'JAX_PLATFORMS' not in env and 'CUDA_VISIBLE_DEVICES' not in env:
+    elif 'JAX_PLATFORMS' not in env and not env.get('CUDA_VISIBLE_DEVICES'):
         # Local benchmark jobs without an explicit device selection should not
         # accidentally probe a partially configured CUDA runtime.
         env['JAX_PLATFORMS'] = 'cpu'
