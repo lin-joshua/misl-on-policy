@@ -98,6 +98,36 @@ class BenchmarkLauncherTest(unittest.TestCase):
                 {'rollout_horizon': 200, 'num_skill_rollouts': 8, 'normalize_rewards': False},
             )
 
+    def test_materialize_jobs_applies_agent_specific_overrides_only_to_matching_agent(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            benchmark_dir = Path(tmpdir) / 'benchmark'
+            jobs = launchers.materialize_jobs(
+                benchmark_dir,
+                env_ids=['ant'],
+                agent_ids=['csf', 'metra'],
+                seeds=[0],
+                train_steps=2,
+                seed_steps=1,
+                eval_interval=1,
+                eval_episodes=1,
+                agent_config_overrides_by_agent={
+                    'csf': {
+                        'latent_balanced_replay': True,
+                        'latent_replay_uniform_prob': 0.75,
+                    }
+                },
+            )
+
+            payloads = {
+                job.agent: json.loads(Path(job.run_config_path).read_text())
+                for job in jobs
+            }
+            self.assertEqual(
+                payloads['csf']['agent_config_overrides'],
+                {'latent_balanced_replay': True, 'latent_replay_uniform_prob': 0.75},
+            )
+            self.assertIsNone(payloads['metra']['agent_config_overrides'])
+
     def test_spawn_local_job_defaults_to_cpu_without_explicit_device(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             benchmark_dir = Path(tmpdir) / 'benchmark'

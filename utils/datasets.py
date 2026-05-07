@@ -129,7 +129,8 @@ class ReplayBuffer(Dataset):
 
         buffer_dict = jax.tree_util.tree_map(create_buffer, init_dataset)
         dataset = cls(buffer_dict)
-        dataset.size = dataset.pointer = get_size(init_dataset)
+        dataset.size = get_size(init_dataset)
+        dataset.pointer = dataset.size % dataset.max_size
         return dataset
 
     def __init__(self, *args, **kwargs):
@@ -138,6 +139,101 @@ class ReplayBuffer(Dataset):
         self.max_size = get_size(self._dict)
         self.size = 0
         self.pointer = 0
+        self.latent_bucket_balancing_enabled = False
+        self.latent_bucket_uniform_prob = 1.0
+        self.latent_bucket_prototype_seed = 0
+        self.latent_bucket_ids = None
+        self.latent_bucket_positions = None
+        self.latent_bucket_members = None
+        self.latent_bucket_prototypes = None
+
+    def configure_latent_bucket_balancing(self, *, num_buckets, uniform_prob=0.75, prototype_seed=0):
+        """Enable latent-bucket-balanced replay sampling.
+
+        Sampling draws `uniform_prob` of indices uniformly and the remainder by
+        first choosing a nonempty latent bucket uniformly, then an index from it.
+        """
+        if 'latents' not in self._dict:
+            raise ValueError('Latent bucket balancing requires replay transitions with `latents`.')
+        num_buckets = int(num_buckets)
+        if num_buckets <= 0:
+            raise ValueError('num_buckets must be positive.')
+        uniform_prob = float(uniform_prob)
+        if not 0.0 <= uniform_prob <= 1.0:
+            raise ValueError('uniform_prob must be in [0, 1].')
+
+        latent_dim = int(self._dict['latents'].shape[-1])
+        rng = np.random.default_rng(int(prototype_seed))
+        prototypes = rng.normal(size=(num_buckets, latent_dim)).astype(np.float32)
+        prototypes /= np.maximum(np.linalg.norm(prototypes, axis=-1, keepdims=True), 1e-6)
+
+        self.latent_bucket_balancing_enabled = True
+        self.latent_bucket_uniform_prob = uniform_prob
+        self.latent_bucket_prototype_seed = int(prototype_seed)
+        self.latent_bucket_prototypes = prototypes
+        self.latent_bucket_ids = np.full(self.max_size, -1, dtype=np.int32)
+        self.latent_bucket_positions = np.full(self.max_size, -1, dtype=np.int32)
+        self.latent_bucket_members = [[] for _ in range(num_buckets)]
+
+        for idx in range(self.size):
+            self._add_latent_bucket_membership(idx, self._dict['latents'][idx])
+
+    def _latent_bucket_for_latent(self, latent):
+        latent = np.asarray(latent, dtype=np.float32).reshape(-1)
+        norm = np.linalg.norm(latent)
+        normalized = latent / max(norm, 1e-6)
+        return int(np.argmax(self.latent_bucket_prototypes @ normalized))
+
+    def _remove_latent_bucket_membership(self, idx):
+        if not self.latent_bucket_balancing_enabled:
+            return
+        bucket = int(self.latent_bucket_ids[idx])
+        if bucket < 0:
+            return
+        position = int(self.latent_bucket_positions[idx])
+        members = self.latent_bucket_members[bucket]
+        last_idx = members[-1]
+        members[position] = last_idx
+        self.latent_bucket_positions[last_idx] = position
+        members.pop()
+        self.latent_bucket_ids[idx] = -1
+        self.latent_bucket_positions[idx] = -1
+
+    def _add_latent_bucket_membership(self, idx, latent):
+        bucket = self._latent_bucket_for_latent(latent)
+        members = self.latent_bucket_members[bucket]
+        self.latent_bucket_ids[idx] = bucket
+        self.latent_bucket_positions[idx] = len(members)
+        members.append(idx)
+
+    def get_random_idxs(self, num_idxs):
+        """Return `num_idxs` random indices."""
+        if (
+            not self.latent_bucket_balancing_enabled
+            or self.latent_bucket_uniform_prob >= 1.0
+            or self.size == 0
+        ):
+            return super().get_random_idxs(num_idxs)
+
+        idxs = np.empty(num_idxs, dtype=np.int64)
+        uniform_mask = np.random.rand(num_idxs) < self.latent_bucket_uniform_prob
+        num_uniform = int(np.sum(uniform_mask))
+        if num_uniform:
+            idxs[uniform_mask] = np.random.randint(self.size, size=num_uniform)
+
+        num_balanced = num_idxs - num_uniform
+        if num_balanced:
+            nonempty_buckets = [bucket for bucket, members in enumerate(self.latent_bucket_members) if members]
+            if not nonempty_buckets:
+                idxs[~uniform_mask] = np.random.randint(self.size, size=num_balanced)
+            else:
+                balanced_idxs = []
+                for _ in range(num_balanced):
+                    bucket = nonempty_buckets[np.random.randint(len(nonempty_buckets))]
+                    members = self.latent_bucket_members[bucket]
+                    balanced_idxs.append(members[np.random.randint(len(members))])
+                idxs[~uniform_mask] = np.asarray(balanced_idxs, dtype=np.int64)
+        return idxs
 
     def add_transition(self, transition):
         """Add a transition to the replay buffer."""
@@ -145,10 +241,17 @@ class ReplayBuffer(Dataset):
         def set_idx(buffer, new_element):
             buffer[self.pointer] = new_element
 
+        self._remove_latent_bucket_membership(self.pointer)
         jax.tree_util.tree_map(set_idx, self._dict, transition)
+        if self.latent_bucket_balancing_enabled:
+            self._add_latent_bucket_membership(self.pointer, transition['latents'])
         self.pointer = (self.pointer + 1) % self.max_size
-        self.size = max(self.pointer, self.size)
+        self.size = min(self.size + 1, self.max_size)
             
     def clear(self):
         """Clear the replay buffer."""
         self.size = self.pointer = 0
+        if self.latent_bucket_balancing_enabled:
+            self.latent_bucket_ids.fill(-1)
+            self.latent_bucket_positions.fill(-1)
+            self.latent_bucket_members = [[] for _ in range(len(self.latent_bucket_members))]

@@ -146,12 +146,23 @@ def materialize_jobs(
     wandb_mode: str = 'online',
     wandb_tags: tuple[str, ...] = (),
     agent_config_overrides: dict[str, Any] | None = None,
+    agent_config_overrides_by_agent: dict[str, dict[str, Any]] | None = None,
 ):
     jobs = []
     for env_id in env_ids:
         for agent_id in agent_ids:
             for seed in seeds:
                 run_dir = benchmark_dir / 'runs' / env_id / agent_id / f'seed_{seed}'
+                run_agent_config_overrides = None
+                agent_specific_overrides = None
+                if agent_config_overrides_by_agent:
+                    agent_specific_overrides = agent_config_overrides_by_agent.get(agent_id)
+                if agent_config_overrides or agent_specific_overrides:
+                    run_agent_config_overrides = {}
+                    if agent_config_overrides:
+                        run_agent_config_overrides.update(agent_config_overrides)
+                    if agent_specific_overrides:
+                        run_agent_config_overrides.update(agent_specific_overrides)
                 run_config = RunConfig(
                     agent_id=agent_id,
                     env_id=env_id,
@@ -168,7 +179,7 @@ def materialize_jobs(
                     wandb_name=f'{env_id}-{agent_id}-seed{seed}',
                     wandb_tags=tuple(wandb_tags),
                     wandb_mode=wandb_mode,
-                    agent_config_overrides=agent_config_overrides,
+                    agent_config_overrides=run_agent_config_overrides,
                 )
                 run_dir.mkdir(parents=True, exist_ok=True)
                 run_config_path = run_dir / 'run_config.request.json'

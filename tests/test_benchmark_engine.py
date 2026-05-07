@@ -54,6 +54,7 @@ class _FakeReplayBuffer:
         self.transitions = []
         self.return_next_actions = False
         self.size = 0
+        self.latent_bucket_config = None
 
     @classmethod
     def create(cls, transition, size):
@@ -68,6 +69,9 @@ class _FakeReplayBuffer:
 
     def sample(self, batch_size):
         raise AssertionError(f'Warmup test should not sample replay batches, got batch_size={batch_size}.')
+
+    def configure_latent_bucket_balancing(self, **kwargs):
+        self.latent_bucket_config = kwargs
 
 
 class _FakeSamplingReplayBuffer(_FakeReplayBuffer):
@@ -421,6 +425,62 @@ class BenchmarkEngineWarmupTest(unittest.TestCase):
         np.testing.assert_array_equal(replay_buffer.transitions[0]['latents'], np.array([1.0, 0.0], dtype=np.float32))
         np.testing.assert_array_equal(replay_buffer.transitions[0]['actions'], np.array([0.25], dtype=np.float32))
         np.testing.assert_array_equal(train_env.actions[0], np.array([0.25], dtype=np.float32))
+
+    def test_csf_latent_balanced_replay_configures_replay_buffer(self):
+        train_env = _FakeEnv()
+        eval_env = _FakeEnv()
+        _FakeReplayBuffer.instances.clear()
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_config = RunConfig(
+                agent_id='csf',
+                env_id='ant',
+                seed=0,
+                run_dir=tmp_dir,
+                train_steps=1,
+                seed_steps=5,
+                eval_interval=10,
+                eval_episodes=0,
+                agent_config_overrides={
+                    'latent_balanced_replay': True,
+                    'latent_replay_uniform_prob': 0.75,
+                    'latent_replay_num_buckets': 16,
+                    'latent_replay_prototype_seed': 123,
+                },
+            )
+
+            with (
+                mock.patch('benchmark.engine.make_online_env', side_effect=[train_env, eval_env]),
+                mock.patch.dict(
+                    'benchmark.engine.ENV_SPECS',
+                    {'ant': replace(ENV_SPECS['ant'], parallel_workers=1, vectorization_mode='sync')},
+                    clear=False,
+                ),
+                mock.patch(
+                    'benchmark.engine.build_agent_config',
+                    return_value={
+                        'batch_size': 256,
+                        'latent_dim': 2,
+                        'random_action_warmup': False,
+                        'latent_balanced_replay': True,
+                        'latent_replay_uniform_prob': 0.75,
+                        'latent_replay_num_buckets': 16,
+                        'latent_replay_prototype_seed': 123,
+                    },
+                ),
+                mock.patch.dict('benchmark.engine.agent_classes', {'csf': _FakeLatentAgent}, clear=False),
+                mock.patch('benchmark.engine.ReplayBuffer.create', side_effect=_FakeReplayBuffer.create),
+                mock.patch('benchmark.engine._maybe_load_observation_normalizer', return_value=None),
+                mock.patch('benchmark.engine.evaluate', return_value=({}, [], [])),
+                mock.patch('benchmark.engine.compute_pretraining_metrics', return_value={}),
+            ):
+                run_single_experiment(run_config)
+
+        replay_buffer = _FakeReplayBuffer.instances[-1]
+        self.assertEqual(
+            replay_buffer.latent_bucket_config,
+            {'num_buckets': 16, 'uniform_prob': 0.75, 'prototype_seed': 123},
+        )
 
     def test_parallel_workers_collect_batched_latent_transitions(self):
         created_envs = []

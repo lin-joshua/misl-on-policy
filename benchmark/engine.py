@@ -731,6 +731,12 @@ def run_single_experiment(run_config: RunConfig):
     if not getattr(agent_class, 'is_on_policy', False):
         replay_buffer = ReplayBuffer.create(example_transition, size=env_spec.buffer_size)
         replay_buffer.return_next_actions = agent_class.needs_next_actions
+        if run_config.agent_id == 'csf' and bool(config.get('latent_balanced_replay', False)):
+            replay_buffer.configure_latent_bucket_balancing(
+                num_buckets=config.get('latent_replay_num_buckets', 32),
+                uniform_prob=config.get('latent_replay_uniform_prob', 0.75),
+                prototype_seed=config.get('latent_replay_prototype_seed', 0),
+            )
 
     example_batch = jax.tree_util.tree_map(lambda value: np.asarray(value)[None], example_transition)
     agent = agent_class.create(run_config.seed, example_batch, config)

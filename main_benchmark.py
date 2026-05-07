@@ -39,6 +39,10 @@ def build_parser():
     parser.add_argument('--wandb_group', default=None)
     parser.add_argument('--wandb_tags', default=None)
     parser.add_argument('--wandb_mode', choices=('online', 'offline'), default='online')
+    parser.add_argument('--csf_latent_balanced_replay', action='store_true')
+    parser.add_argument('--csf_latent_replay_uniform_prob', type=float, default=0.75)
+    parser.add_argument('--csf_latent_replay_num_buckets', type=int, default=32)
+    parser.add_argument('--csf_latent_replay_prototype_seed', type=int, default=0)
 
     parser.add_argument('--_mode', choices=('orchestrate', 'single_run'), default='orchestrate')
     parser.add_argument('--_run_config_path', default=None)
@@ -76,6 +80,10 @@ def _validate_args(parser: argparse.ArgumentParser, args):
         missing = [flag for flag, value in required.items() if value is None]
         if missing:
             parser.error(f'Missing required SLURM options: {", ".join(missing)}.')
+    if not 0.0 <= args.csf_latent_replay_uniform_prob <= 1.0:
+        parser.error('--csf_latent_replay_uniform_prob must be in [0, 1].')
+    if args.csf_latent_replay_num_buckets <= 0:
+        parser.error('--csf_latent_replay_num_buckets must be positive.')
 
 
 def _default_benchmark_dir():
@@ -103,6 +111,16 @@ def _orchestrate(args):
     env_ids = resolve_envs(args.suite, args.envs)
     agent_ids = resolve_agents(args.agents)
     seeds = parse_seed_list(args.seeds)
+    agent_config_overrides_by_agent = None
+    if args.csf_latent_balanced_replay:
+        agent_config_overrides_by_agent = {
+            'csf': {
+                'latent_balanced_replay': True,
+                'latent_replay_uniform_prob': args.csf_latent_replay_uniform_prob,
+                'latent_replay_num_buckets': args.csf_latent_replay_num_buckets,
+                'latent_replay_prototype_seed': args.csf_latent_replay_prototype_seed,
+            }
+        }
 
     manifest = {
         'created_at': datetime.now().isoformat(),
@@ -123,6 +141,7 @@ def _orchestrate(args):
             'tags': [] if args.wandb_tags is None else [tag.strip() for tag in args.wandb_tags.split(',') if tag.strip()],
             'mode': args.wandb_mode,
         },
+        'agent_config_overrides_by_agent': agent_config_overrides_by_agent or {},
     }
     launchers.write_manifest(benchmark_dir, manifest)
     jobs = launchers.materialize_jobs(
@@ -142,6 +161,7 @@ def _orchestrate(args):
         wandb_tags=tuple(
             tag.strip() for tag in ([] if args.wandb_tags is None else args.wandb_tags.split(',')) if tag.strip()
         ),
+        agent_config_overrides_by_agent=agent_config_overrides_by_agent,
     )
 
     pending_jobs = jobs
