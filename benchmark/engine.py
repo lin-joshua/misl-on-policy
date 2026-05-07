@@ -354,7 +354,7 @@ def _log_eval_metrics(
     )
     eval_logger.log(eval_metrics, step=step)
     if getattr(agent, 'uses_latents', False):
-        save_skill_trajectory_plot(
+        trajectory_plot_path = save_skill_trajectory_plot(
             run_dir=run_config.run_dir,
             env_id=run_config.env_id,
             agent_id=run_config.agent_id,
@@ -363,6 +363,8 @@ def _log_eval_metrics(
             env_options=env_options,
             coord_rounding_decimals=run_config.coord_rounding_decimals,
         )
+        if trajectory_plot_path is not None:
+            eval_logger.log_image('evaluation/skill_trajectories', trajectory_plot_path, step=step)
 
 
 def _run_on_policy_experiment(
@@ -890,7 +892,7 @@ def run_single_experiment(run_config: RunConfig):
             )
             eval_logger.log(eval_metrics, step=step)
             if getattr(agent, 'uses_latents', False):
-                save_skill_trajectory_plot(
+                trajectory_plot_path = save_skill_trajectory_plot(
                     run_dir=run_config.run_dir,
                     env_id=run_config.env_id,
                     agent_id=run_config.agent_id,
@@ -899,6 +901,8 @@ def run_single_experiment(run_config: RunConfig):
                     env_options=env_options,
                     coord_rounding_decimals=run_config.coord_rounding_decimals,
                 )
+                if trajectory_plot_path is not None:
+                    eval_logger.log_image('evaluation/skill_trajectories', trajectory_plot_path, step=step)
 
     if use_vector_env:
         collection_env = _make_vector_env(

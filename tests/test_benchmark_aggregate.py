@@ -27,10 +27,18 @@ class BenchmarkAggregateTest(unittest.TestCase):
             self.assertEqual(len(ant_curve), 1)
             self.assertEqual(ant_curve[0]['mean'], 12.0)
             self.assertEqual(ant_curve[0]['std'], 2.0)
+            self.assertAlmostEqual(ant_curve[0]['sem'], 2.0)
+            self.assertAlmostEqual(ant_curve[0]['ci95'], 25.412)
+            self.assertAlmostEqual(ant_curve[0]['ci95_low'], -13.412)
+            self.assertAlmostEqual(ant_curve[0]['ci95_high'], 37.412)
 
             ant_final = [row for row in final_rows if row['env'] == 'ant']
             self.assertEqual(len(ant_final), 1)
             self.assertEqual(ant_final[0]['mean'], 12.0)
+            self.assertTrue((root / 'aggregate' / 'eval_metrics_by_seed.csv').exists())
+            self.assertTrue((root / 'aggregate' / 'final_metrics_by_seed.csv').exists())
+            self.assertTrue((root / 'aggregate' / 'auc_metrics.csv').exists())
+            self.assertTrue((root / 'aggregate' / 'auc_metrics_by_seed.csv').exists())
 
 
 if __name__ == '__main__':
