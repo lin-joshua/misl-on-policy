@@ -28,6 +28,9 @@ class CsvLogger:
         if self.file is not None:
             self.file.close()
 
+    def log_image(self, key, path, step):
+        del key, path, step
+
 
 class CompositeLogger:
     """Log metrics to multiple backends."""
@@ -42,6 +45,12 @@ class CompositeLogger:
     def close(self):
         for logger in self.loggers:
             logger.close()
+
+    def log_image(self, key, path, step):
+        for logger in self.loggers:
+            log_image = getattr(logger, 'log_image', None)
+            if callable(log_image):
+                log_image(key, path, step=step)
 
 
 class WandbLogger:
@@ -102,6 +111,12 @@ class WandbLogger:
     def log(self, row, step):
         if self.run is not None:
             self.run.log(dict(row), step=step)
+
+    def log_image(self, key, path, step):
+        if self.run is not None:
+            import wandb
+
+            self.run.log({key: wandb.Image(str(path))}, step=step)
 
     def close(self):
         if self.run is not None:

@@ -35,6 +35,7 @@ def build_parser():
     parser.add_argument('--slurm_gpus_per_task', type=int, default=None)
     parser.add_argument('--slurm_account', default=None)
     parser.add_argument('--slurm_mem', default=None)
+    parser.add_argument('--slurm_group_by', choices=('run', 'agent_env'), default='run')
     parser.add_argument('--wandb', action='store_true')
     parser.add_argument('--wandb_project', default='misl-working')
     parser.add_argument('--wandb_entity', default='alexa-princeton')
@@ -155,19 +156,34 @@ def _orchestrate(args):
         pending_jobs = launchers.filter_pending_jobs(jobs, args.train_steps)
 
     if args.launcher == 'slurm':
-        launchers.submit_slurm_array(
-            pending_jobs,
-            benchmark_dir=benchmark_dir,
-            main_script_path=main_script_path,
-            cwd=cwd,
-            max_concurrent_runs=args.max_concurrent_runs,
-            partition=args.slurm_partition,
-            time_limit=args.slurm_time,
-            cpus_per_task=args.slurm_cpus_per_task,
-            gpus_per_task=args.slurm_gpus_per_task,
-            account=args.slurm_account,
-            mem=args.slurm_mem,
-        )
+        if args.slurm_group_by == 'run':
+            launchers.submit_slurm_array(
+                pending_jobs,
+                benchmark_dir=benchmark_dir,
+                main_script_path=main_script_path,
+                cwd=cwd,
+                max_concurrent_runs=args.max_concurrent_runs,
+                partition=args.slurm_partition,
+                time_limit=args.slurm_time,
+                cpus_per_task=args.slurm_cpus_per_task,
+                gpus_per_task=args.slurm_gpus_per_task,
+                account=args.slurm_account,
+                mem=args.slurm_mem,
+            )
+        else:
+            launchers.submit_slurm_batches(
+                pending_jobs,
+                benchmark_dir=benchmark_dir,
+                main_script_path=main_script_path,
+                cwd=cwd,
+                group_by=args.slurm_group_by,
+                partition=args.slurm_partition,
+                time_limit=args.slurm_time,
+                cpus_per_task=args.slurm_cpus_per_task,
+                gpus_per_task=args.slurm_gpus_per_task,
+                account=args.slurm_account,
+                mem=args.slurm_mem,
+            )
         return
 
     devices = launchers.parse_devices(args.devices)

@@ -196,6 +196,8 @@ class BenchmarkLauncherTest(unittest.TestCase):
             command = mock_run.call_args.args[0]
             self.assertEqual(command[0], 'sbatch')
             self.assertIn('--array=0-1%2', command)
+            self.assertIn('--ntasks=1', command)
+            self.assertIn('--gres=gpu:1', command)
             self.assertTrue((benchmark_dir / launchers.SLURM_ARRAY_JOBS_NAME).exists())
             self.assertTrue((benchmark_dir / launchers.SLURM_WRAPPER_NAME).exists())
             self.assertEqual(state['job_id'], '12345')
@@ -204,6 +206,49 @@ class BenchmarkLauncherTest(unittest.TestCase):
             self.assertEqual(saved_state['job_id'], '12345')
             self.assertEqual(saved_state['array_size'], 2)
             self.assertEqual(saved_state['resources']['partition'], 'gpu')
+
+    def test_submit_slurm_batches_groups_by_agent_env(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            benchmark_dir = Path(tmpdir) / 'benchmark'
+            jobs = launchers.materialize_jobs(
+                benchmark_dir,
+                env_ids=['ant'],
+                agent_ids=['csf', 'csf_ppo'],
+                seeds=[0, 1, 2],
+                train_steps=2,
+                seed_steps=1,
+                eval_interval=1,
+                eval_episodes=1,
+            )
+
+            with mock.patch('benchmark.launchers.subprocess.run') as mock_run:
+                mock_run.side_effect = [
+                    subprocess.CompletedProcess(['sbatch'], 0, stdout='Submitted batch job 111\n', stderr=''),
+                    subprocess.CompletedProcess(['sbatch'], 0, stdout='Submitted batch job 222\n', stderr=''),
+                ]
+                state = launchers.submit_slurm_batches(
+                    jobs,
+                    benchmark_dir=benchmark_dir,
+                    main_script_path=Path('/tmp/main_benchmark.py'),
+                    cwd=benchmark_dir,
+                    group_by='agent_env',
+                    partition='gpu',
+                    time_limit='18:00:00',
+                    cpus_per_task=8,
+                    gpus_per_task=1,
+                    account='research',
+                    mem='64G',
+                )
+
+            self.assertEqual(mock_run.call_count, 2)
+            self.assertEqual([group['label'] for group in state['groups']], ['ant-csf', 'ant-csf_ppo'])
+            self.assertEqual([group['job_id'] for group in state['groups']], ['111', '222'])
+            self.assertEqual([len(group['jobs']) for group in state['groups']], [3, 3])
+            for call in mock_run.call_args_list:
+                self.assertIn('--ntasks=1', call.args[0])
+                self.assertIn('--gres=gpu:1', call.args[0])
+            self.assertTrue((benchmark_dir / launchers.SLURM_BATCH_GROUPS_NAME).exists())
+            self.assertTrue((benchmark_dir / launchers.SLURM_BATCH_WRAPPER_NAME).exists())
 
     def test_plot_only_writes_partial_aggregates_and_reports_missing_runs(self):
         with tempfile.TemporaryDirectory() as tmpdir:
