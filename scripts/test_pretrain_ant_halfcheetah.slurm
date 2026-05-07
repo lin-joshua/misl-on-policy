@@ -7,11 +7,11 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=gpu80
-#SBATCH --time=4:00:00
+#SBATCH --time=1:00:00
 #SBATCH --output=results/slurm_logs/test_%A_%a.out
 #SBATCH --error=results/slurm_logs/test_%A_%a.err
 #SBATCH --mail-type=BEGIN,END,FAIL
-#SBATCH --array=3,7%8
+#SBATCH --array=0,4%8
 
 set -euo pipefail
 
@@ -86,6 +86,8 @@ TRAIN_STEPS=64000000
 SEED_STEPS=10000
 EVAL_INTERVAL=100000
 EVAL_EPISODES=48
+EVAL_STAYING_TIME_GOALS="${EVAL_STAYING_TIME_GOALS:-50}"
+EVAL_STAYING_TIME_INTERVAL="${EVAL_STAYING_TIME_INTERVAL:-800000}"
 
 AGENTS_CSV="csf,metra,ppo,csf_ppo"
 ENVS_CSV="ant,half_cheetah"
@@ -94,7 +96,7 @@ SEEDS_CSV="0"
 CSFPPO_LR="${CSFPPO_LR:-3e-4}"
 CSFPPO_OBSERVATION_NORMALIZER_MODE="${CSFPPO_OBSERVATION_NORMALIZER_MODE:-online}"
 CSFPPO_ROLLOUT_HORIZON="${CSFPPO_ROLLOUT_HORIZON:-200}"
-CSFPPO_NUM_SKILL_ROLLOUTS="${CSFPPO_NUM_SKILL_ROLLOUTS:-128}"
+CSFPPO_NUM_SKILL_ROLLOUTS="${CSFPPO_NUM_SKILL_ROLLOUTS:-64}"
 CSFPPO_SAMPLE_NEW_Z="${CSFPPO_SAMPLE_NEW_Z:-1}"
 CSFPPO_NUM_NEGATIVE_Z="${CSFPPO_NUM_NEGATIVE_Z:-256}"
 CSFPPO_LOGSUMEXP_COEF="${CSFPPO_LOGSUMEXP_COEF:-5.0}"
@@ -145,7 +147,7 @@ uv run python scripts/require_jax_gpu.py
 
 if [[ "${TASK_ID}" == "0" ]]; then
   export BENCHMARK_DIR AGENTS_CSV ENVS_CSV SEEDS_CSV
-  export TRAIN_STEPS SEED_STEPS EVAL_INTERVAL EVAL_EPISODES ARRAY_THROTTLE
+  export TRAIN_STEPS SEED_STEPS EVAL_INTERVAL EVAL_EPISODES EVAL_STAYING_TIME_GOALS EVAL_STAYING_TIME_INTERVAL ARRAY_THROTTLE
   export SLURM_ARRAY_JOB_ID SLURM_JOB_PARTITION SLURM_CPUS_PER_TASK
   export WANDB_ENABLED WANDB_PROJECT WANDB_ENTITY WANDB_GROUP WANDB_TAGS WANDB_MODE
 
@@ -174,6 +176,8 @@ manifest = {
     'seed_steps': int(os.environ['SEED_STEPS']),
     'eval_interval': int(os.environ['EVAL_INTERVAL']),
     'eval_episodes': int(os.environ['EVAL_EPISODES']),
+    'eval_staying_time_goals': int(os.environ['EVAL_STAYING_TIME_GOALS']),
+    'eval_staying_time_interval': int(os.environ['EVAL_STAYING_TIME_INTERVAL']),
     'wandb': {
         'enabled': os.environ['WANDB_ENABLED'].lower() not in {'0', 'false', 'no', 'off'},
         'project': os.environ['WANDB_PROJECT'],
@@ -238,6 +242,7 @@ RUN_DIR="${BENCHMARK_DIR}/runs/${ENV_ID}/${AGENT_ID}/seed_${SEED}"
 mkdir -p "${RUN_DIR}"
 
 export RUN_DIR AGENT_ID ENV_ID SEED TRAIN_STEPS SEED_STEPS EVAL_INTERVAL EVAL_EPISODES
+export EVAL_STAYING_TIME_GOALS EVAL_STAYING_TIME_INTERVAL
 export WANDB_ENABLED WANDB_PROJECT WANDB_ENTITY WANDB_GROUP WANDB_TAGS WANDB_MODE
 export CSFPPO_LR CSFPPO_OBSERVATION_NORMALIZER_MODE CSFPPO_ROLLOUT_HORIZON
 export CSFPPO_NUM_SKILL_ROLLOUTS CSFPPO_SAMPLE_NEW_Z CSFPPO_NUM_NEGATIVE_Z CSFPPO_LOGSUMEXP_COEF
@@ -319,6 +324,8 @@ run_config = RunConfig(
     seed_steps=int(os.environ['SEED_STEPS']),
     eval_interval=int(os.environ['EVAL_INTERVAL']),
     eval_episodes=int(os.environ['EVAL_EPISODES']),
+    eval_staying_time_goals=int(os.environ['EVAL_STAYING_TIME_GOALS']),
+    eval_staying_time_interval=int(os.environ['EVAL_STAYING_TIME_INTERVAL']),
     wandb_enabled=os.environ['WANDB_ENABLED'].lower() not in {'0', 'false', 'no', 'off'},
     wandb_project=os.environ['WANDB_PROJECT'],
     wandb_entity=os.environ['WANDB_ENTITY'] or None,

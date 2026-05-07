@@ -20,6 +20,8 @@ def build_parser():
     parser.add_argument('--seed_steps', type=int, default=10_000)
     parser.add_argument('--eval_interval', type=int, default=100_000)
     parser.add_argument('--eval_episodes', type=int, default=48)
+    parser.add_argument('--eval_staying_time_goals', type=int, default=0)
+    parser.add_argument('--eval_staying_time_interval', type=int, default=0)
     parser.add_argument('--save_dir', default=None)
     parser.add_argument('--skip_existing', action='store_true')
     parser.add_argument('--plot_only', action='store_true')
@@ -115,6 +117,8 @@ def _orchestrate(args):
         'seed_steps': args.seed_steps,
         'eval_interval': args.eval_interval,
         'eval_episodes': args.eval_episodes,
+        'eval_staying_time_goals': args.eval_staying_time_goals,
+        'eval_staying_time_interval': args.eval_staying_time_interval,
         'wandb': {
             'enabled': args.wandb,
             'project': args.wandb_project,
@@ -134,6 +138,8 @@ def _orchestrate(args):
         seed_steps=args.seed_steps,
         eval_interval=args.eval_interval,
         eval_episodes=args.eval_episodes,
+        eval_staying_time_goals=args.eval_staying_time_goals,
+        eval_staying_time_interval=args.eval_staying_time_interval,
         wandb_enabled=args.wandb,
         wandb_project=args.wandb_project,
         wandb_entity=args.wandb_entity,

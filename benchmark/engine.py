@@ -20,6 +20,7 @@ from utils.datasets import ReplayBuffer
 from utils.evaluation import evaluate, flatten_scalars
 from utils.log_utils import CompositeLogger, CsvLogger, WandbLogger
 from utils.pretraining_metrics import compute_pretraining_metrics
+from utils.staying_time import evaluate_staying_time, supports_staying_time_eval
 from utils.state_normalizer import (
     OnlineObservationNormalizer,
     OnlineRewardNormalizer,
@@ -38,6 +39,8 @@ class RunConfig:
     seed_steps: int
     eval_interval: int
     eval_episodes: int
+    eval_staying_time_goals: int = 0
+    eval_staying_time_interval: int = 0
     log_interval: int = 10_000
     train_interval: int = 1
     num_epochs: int = 1
@@ -352,6 +355,27 @@ def _log_eval_metrics(
             ).items()
         }
     )
+    eval_metrics.update(
+        {f'evaluation/{key}': value for key, value in _staying_time_placeholder_metrics(run_config, agent).items()}
+    )
+    if _should_run_staying_time_eval(run_config, agent, step):
+        staying_metrics = evaluate_staying_time(
+            agent=agent,
+            env_id=run_config.env_id,
+            make_env_fn=lambda: make_online_env(
+                run_config.env_id,
+                frame_stack=ENV_SPECS[run_config.env_id].frame_stack,
+                coord_rounding_decimals=run_config.coord_rounding_decimals,
+                seed=run_config.seed + int(step) + 100_000,
+                agent_id=run_config.agent_id,
+                env_options=env_options,
+            ),
+            observation_normalizer=observation_normalizer,
+            num_goals=run_config.eval_staying_time_goals,
+            eval_temperature=run_config.eval_temperature,
+            seed=run_config.seed + int(step) + 100_000,
+        )
+        eval_metrics.update({f'evaluation/{key}': value for key, value in staying_metrics.items()})
     eval_logger.log(eval_metrics, step=step)
     if getattr(agent, 'uses_latents', False):
         save_skill_trajectory_plot(
@@ -363,6 +387,31 @@ def _log_eval_metrics(
             env_options=env_options,
             coord_rounding_decimals=run_config.coord_rounding_decimals,
         )
+
+
+def _should_run_staying_time_eval(run_config: RunConfig, agent, step: int) -> bool:
+    if not supports_staying_time_eval(run_config.agent_id, run_config.env_id, agent):
+        return False
+    if run_config.eval_staying_time_goals <= 0:
+        return False
+    interval = int(run_config.eval_staying_time_interval)
+    return interval <= 0 or step % interval == 0 or step == run_config.train_steps
+
+
+def _staying_time_placeholder_metrics(run_config: RunConfig, agent):
+    if not supports_staying_time_eval(run_config.agent_id, run_config.env_id, agent):
+        return {}
+    if run_config.eval_staying_time_goals <= 0:
+        return {}
+    return {
+        'goal_staying_time.radius_1': np.nan,
+        'goal_staying_time.radius_3': np.nan,
+        'goal_hit_success.radius_1': np.nan,
+        'goal_hit_success.radius_3': np.nan,
+        'goal_end_success.radius_1': np.nan,
+        'goal_end_success.radius_3': np.nan,
+        'goal_distance': np.nan,
+    }
 
 
 def _run_on_policy_experiment(
@@ -888,6 +937,27 @@ def run_single_experiment(run_config: RunConfig):
                     ).items()
                 }
             )
+            eval_metrics.update(
+                {f'evaluation/{key}': value for key, value in _staying_time_placeholder_metrics(run_config, agent).items()}
+            )
+            if _should_run_staying_time_eval(run_config, agent, step):
+                staying_metrics = evaluate_staying_time(
+                    agent=agent,
+                    env_id=run_config.env_id,
+                    make_env_fn=lambda: make_online_env(
+                        run_config.env_id,
+                        frame_stack=frame_stack,
+                        coord_rounding_decimals=run_config.coord_rounding_decimals,
+                        seed=run_config.seed + int(step) + 100_000,
+                        agent_id=run_config.agent_id,
+                        env_options=eval_env_options,
+                    ),
+                    observation_normalizer=observation_normalizer,
+                    num_goals=run_config.eval_staying_time_goals,
+                    eval_temperature=run_config.eval_temperature,
+                    seed=run_config.seed + int(step) + 100_000,
+                )
+                eval_metrics.update({f'evaluation/{key}': value for key, value in staying_metrics.items()})
             eval_logger.log(eval_metrics, step=step)
             if getattr(agent, 'uses_latents', False):
                 save_skill_trajectory_plot(

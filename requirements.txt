@@ -7,7 +7,6 @@ absl-py==2.4.0
     #   dm-control
     #   dm-env
     #   dm-tree
-    #   fql
     #   labmaze
     #   ml-collections
     #   mujoco
@@ -17,18 +16,12 @@ absl-py==2.4.0
     #   tfp-nightly
 aiofiles==25.1.0
     # via orbax-checkpoint
-annotated-doc==0.0.4
-    # via typer
 annotated-types==0.7.0
     # via pydantic
-anyio==4.13.0
-    # via httpx
 attrs==26.1.0
     # via dm-tree
 certifi==2026.2.25
     # via
-    #   httpcore
-    #   httpx
     #   requests
     #   sentry-sdk
 charset-normalizer==3.4.7
@@ -37,12 +30,11 @@ chex==0.1.91
     # via distrax
 click==8.3.2
     # via
-    #   typer
+    #   fql
     #   wandb
 cloudpickle==3.1.2
     # via
     #   gymnasium
-    #   submitit
     #   tfp-nightly
 colorama==0.4.6 ; sys_platform == 'win32'
     # via
@@ -59,7 +51,7 @@ decorator==5.2.1
 distrax==0.1.7
     # via fql
 dm-control==1.0.20
-    # via ogbench
+    # via fql
 dm-env==1.6
     # via dm-control
 dm-tree==0.1.10
@@ -74,16 +66,12 @@ etils==1.14.0
     #   orbax-export
 farama-notifications==0.0.4
     # via gymnasium
-filelock==3.25.2
-    # via huggingface-hub
 flax==0.12.6
     # via fql
 fonttools==4.62.1
     # via matplotlib
 fsspec==2026.3.0
-    # via
-    #   etils
-    #   huggingface-hub
+    # via etils
 gast==0.7.0
     # via tfp-nightly
 gitdb==4.0.12
@@ -95,37 +83,13 @@ glfw==2.10.0
     #   dm-control
     #   mujoco
 gymnasium==1.2.3
-    # via
-    #   fql
-    #   gymnasium-robotics
-    #   minari
-    #   ogbench
-    #   pettingzoo
-gymnasium-robotics==1.4.2
-    # via fql
-h11==0.16.0
-    # via httpcore
-h5py==3.16.0
-    # via fql
-hf-xet==1.4.3 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
-    # via huggingface-hub
-httpcore==1.0.9
-    # via httpx
-httpx==0.28.1
-    # via huggingface-hub
-huggingface-hub==1.9.0
     # via fql
 humanize==4.15.0
     # via orbax-checkpoint
 idna==3.11
-    # via
-    #   anyio
-    #   httpx
-    #   requests
+    # via requests
 imageio==2.37.3
-    # via
-    #   gymnasium
-    #   gymnasium-robotics
+    # via fql
 jax==0.9.2
     # via
     #   chex
@@ -135,6 +99,10 @@ jax==0.9.2
     #   optax
     #   orbax-checkpoint
     #   orbax-export
+jax-cuda12-pjrt==0.9.2
+    # via jax-cuda12-plugin
+jax-cuda12-plugin==0.9.2
+    # via jax
 jaxlib==0.9.2
     # via
     #   chex
@@ -144,8 +112,6 @@ jaxlib==0.9.2
     #   orbax-export
 jaxtyping==0.3.9
     # via orbax-export
-jinja2==3.1.6
-    # via gymnasium-robotics
 joblib==1.5.3
     # via scikit-learn
 kiwisolver==1.5.0
@@ -156,16 +122,12 @@ lxml==6.0.2
     # via dm-control
 markdown-it-py==4.0.0
     # via rich
-markupsafe==3.0.3
-    # via jinja2
 marshmallow==3.26.2
     # via dataclasses-json
 matplotlib==3.10.8
     # via fql
 mdurl==0.1.2
     # via markdown-it-py
-minari==0.5.3
-    # via fql
 ml-collections==1.1.0
     # via fql
 ml-dtypes==0.5.4
@@ -181,9 +143,6 @@ mujoco==3.1.6
     # via
     #   dm-control
     #   fql
-    #   gymnasium
-    #   gymnasium-robotics
-    #   ogbench
 mypy-extensions==1.1.0
     # via typing-inspect
 numpy==2.4.4
@@ -197,27 +156,58 @@ numpy==2.4.4
     #   flax
     #   fql
     #   gymnasium
-    #   gymnasium-robotics
-    #   h5py
     #   imageio
     #   jax
     #   jaxlib
     #   labmaze
     #   matplotlib
-    #   minari
     #   ml-dtypes
     #   mujoco
     #   optax
     #   orbax-checkpoint
     #   orbax-export
-    #   pettingzoo
     #   scikit-learn
     #   scipy
     #   tensorstore
     #   tfp-nightly
     #   treescope
-ogbench==1.2.1
-    # via fql
+nvidia-cublas-cu12==12.9.2.10 ; sys_platform == 'linux'
+    # via
+    #   jax-cuda12-plugin
+    #   nvidia-cudnn-cu12
+    #   nvidia-cusolver-cu12
+nvidia-cuda-cccl-cu12==12.9.27 ; sys_platform == 'linux'
+    # via nvidia-nvshmem-cu12
+nvidia-cuda-cupti-cu12==12.9.79 ; sys_platform == 'linux'
+    # via jax-cuda12-plugin
+nvidia-cuda-nvcc-cu12==12.9.86 ; sys_platform == 'linux'
+    # via jax-cuda12-plugin
+nvidia-cuda-nvrtc-cu12==12.9.86 ; sys_platform == 'linux'
+    # via
+    #   jax-cuda12-plugin
+    #   nvidia-cublas-cu12
+nvidia-cuda-runtime-cu12==12.9.79 ; sys_platform == 'linux'
+    # via jax-cuda12-plugin
+nvidia-cudnn-cu12==9.20.0.48 ; sys_platform == 'linux'
+    # via jax-cuda12-plugin
+nvidia-cufft-cu12==11.4.1.4 ; sys_platform == 'linux'
+    # via jax-cuda12-plugin
+nvidia-cusolver-cu12==11.7.5.82 ; sys_platform == 'linux'
+    # via jax-cuda12-plugin
+nvidia-cusparse-cu12==12.5.10.65 ; sys_platform == 'linux'
+    # via
+    #   jax-cuda12-plugin
+    #   nvidia-cusolver-cu12
+nvidia-nccl-cu12==2.29.7 ; sys_platform == 'linux'
+    # via jax-cuda12-plugin
+nvidia-nvjitlink-cu12==12.9.86 ; sys_platform == 'linux'
+    # via
+    #   jax-cuda12-plugin
+    #   nvidia-cufft-cu12
+    #   nvidia-cusolver-cu12
+    #   nvidia-cusparse-cu12
+nvidia-nvshmem-cu12==3.6.5 ; sys_platform == 'linux'
+    # via jax-cuda12-plugin
 opt-einsum==3.4.0
     # via jax
 optax==0.2.8
@@ -232,15 +222,9 @@ orbax-export==0.0.8
     # via flax
 packaging==26.0
     # via
-    #   gymnasium
-    #   gymnasium-robotics
-    #   huggingface-hub
     #   marshmallow
     #   matplotlib
-    #   minari
     #   wandb
-pettingzoo==1.25.0
-    # via gymnasium-robotics
 pillow==12.2.0
     # via
     #   fql
@@ -275,7 +259,6 @@ python-dateutil==2.9.0.post0
 pyyaml==6.0.3
     # via
     #   flax
-    #   huggingface-hub
     #   ml-collections
     #   orbax-checkpoint
     #   wandb
@@ -284,9 +267,7 @@ requests==2.33.1
     #   dm-control
     #   wandb
 rich==14.3.3
-    # via
-    #   flax
-    #   typer
+    # via flax
 scikit-learn==1.8.0
     # via fql
 scipy==1.17.1
@@ -300,10 +281,7 @@ sentry-sdk==2.57.0
 setuptools==82.0.1
     # via
     #   dm-control
-    #   gymnasium-robotics
     #   labmaze
-shellingham==1.5.4
-    # via typer
 simplejson==3.20.2
     # via orbax-checkpoint
 six==1.17.0
@@ -312,8 +290,6 @@ six==1.17.0
     #   tfp-nightly
 smmap==5.0.3
     # via gitdb
-submitit==1.5.4
-    # via fql
 tensorstore==0.1.82
     # via
     #   flax
@@ -328,26 +304,17 @@ tqdm==4.67.3
     # via
     #   dm-control
     #   fql
-    #   huggingface-hub
 treescope==0.1.10
     # via flax
-typer==0.24.1
-    # via
-    #   huggingface-hub
-    #   minari
 typing-extensions==4.15.0
     # via
-    #   anyio
     #   chex
     #   etils
     #   flax
     #   gymnasium
-    #   huggingface-hub
-    #   minari
     #   orbax-checkpoint
     #   pydantic
     #   pydantic-core
-    #   submitit
     #   typing-inspect
     #   typing-inspection
     #   wandb
